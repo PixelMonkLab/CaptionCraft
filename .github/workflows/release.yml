@@ -13,6 +13,10 @@ on:
         description: "Existing release tag to update (empty = test build only)"
         required: false
         default: ""
+      platforms:
+        description: "all, mac, windows or linux"
+        required: false
+        default: "all"
 
 permissions:
   contents: write
@@ -31,6 +35,11 @@ jobs:
             asset: CaptionCraft-Linux.tar.gz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == '' || inputs.platforms == 'all' ||
+          (inputs.platforms == 'mac' && startsWith(matrix.os, 'macos')) ||
+          (inputs.platforms == 'windows' && startsWith(matrix.os, 'windows')) ||
+          (inputs.platforms == 'linux' && startsWith(matrix.os, 'ubuntu')) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
