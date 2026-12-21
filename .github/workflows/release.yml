@@ -35,11 +35,14 @@ jobs:
           import json, os
           allp = [
               {"os": "macos-latest", "asset": "CaptionCraft-macOS-AppleSilicon.zip", "key": "mac"},
+              {"os": "macos-15", "asset": "CaptionCraft-macOS-AppleSilicon.zip", "key": "mac15"},
+              {"os": "macos-15-intel", "asset": "CaptionCraft-macOS-Intel.zip", "key": "macintel"},
               {"os": "windows-latest", "asset": "CaptionCraft-Windows.zip", "key": "windows"},
               {"os": "ubuntu-22.04", "asset": "CaptionCraft-Linux.tar.gz", "key": "linux"},
           ]
           want = (os.environ.get("WANT") or "all").lower()
-          sel = [p for p in allp if want == "all" or p["key"] in want]
+          keys = [k.strip() for k in want.replace(",", " ").split()]
+          sel = [p for p in allp if (want == "all" and p["key"] in ("mac", "windows", "linux")) or p["key"] in keys]
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write("matrix=" + json.dumps({"include": sel}) + "\n")
 
@@ -114,7 +117,7 @@ jobs:
           cd dist
           ditto -c -k --sequesterRsrc --keepParent CaptionCraft.app "../${{ matrix.asset }}"
           mkdir dmg && cp -R CaptionCraft.app dmg/ && ln -s /Applications dmg/Applications
-          hdiutil create -volname CaptionCraft -srcfolder dmg -ov -format UDZO ../CaptionCraft-macOS-AppleSilicon.dmg
+          hdiutil create -volname CaptionCraft -srcfolder dmg -ov -format UDZO "../$(basename "${{ matrix.asset }}" .zip).dmg"
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -127,7 +130,7 @@ jobs:
           name: ${{ matrix.asset }}
           path: |
             ${{ matrix.asset }}
-            CaptionCraft-macOS-AppleSilicon.dmg
+            CaptionCraft-macOS-*.dmg
           if-no-files-found: ignore
 
   release:
