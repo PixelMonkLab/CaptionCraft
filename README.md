@@ -3,7 +3,7 @@
 <p align="center">Turn any video into perfect subtitles - automatically, or from your own script.</p>
 
 <p align="center">
-  <a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-macOS-AppleSilicon.dmg"><img src="https://img.shields.io/badge/Download%20for-macOS-000000?style=for-the-badge&logo=apple&logoColor=white" height="46"></a>
+  <a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest"><img src="https://img.shields.io/badge/Download%20for-macOS-000000?style=for-the-badge&logo=apple&logoColor=white" height="46"></a>
   &nbsp;
   <a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-Windows.zip"><img src="https://img.shields.io/badge/Download%20for-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" height="46"></a>
   &nbsp;
@@ -34,7 +34,7 @@ A native desktop app (Windows, macOS, Linux) that turns any video into subtitle 
 
 | System | Download | Install |
 |---|---|---|
-| **macOS** (Apple Silicon M1/M2/M3/M4) | [**CaptionCraft-macOS-AppleSilicon.dmg**](https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-macOS-AppleSilicon.dmg) | Open the .dmg, drag **CaptionCraft** into **Applications**. First time: **right-click → Open → Open** (the app isn't signed by Apple yet). If macOS says it "is damaged", run once in Terminal: `xattr -cr /Applications/CaptionCraft.app` |
+| **macOS** | [**Release page**](https://github.com/PixelMonkLab/CaptionCraft/releases/latest): **CaptionCraft-macOS-AppleSilicon.dmg** (M1/M2/M3/M4) or **CaptionCraft-macOS-Intel.dmg** (Intel Macs) | Open the .dmg, drag **CaptionCraft** into **Applications**. First time: **right-click → Open → Open** (the app isn't signed by Apple yet). If macOS says it "is damaged", run once in Terminal: `xattr -cr /Applications/CaptionCraft.app` |
 | **Windows** 10/11 | [**CaptionCraft-Windows.zip**](https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-Windows.zip) | Unzip, open the folder, run **CaptionCraft.exe**. If SmartScreen appears: *More info → Run anyway*. |
 | **Linux** | [**CaptionCraft-Linux.tar.gz**](https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-Linux.tar.gz) | Extract and run `CaptionCraft/CaptionCraft`. |
 
