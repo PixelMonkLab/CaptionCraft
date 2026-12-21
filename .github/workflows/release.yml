@@ -69,5 +69,7 @@ jobs:
           TXT
       - uses: softprops/action-gh-release@v2
         with:
+          name: "CaptionCraft ${{ github.ref_name }}${{ contains(github.ref_name, 'beta') && ' (Beta)' || '' }}"
           files: out/*
           body_path: notes.md
+          make_latest: true

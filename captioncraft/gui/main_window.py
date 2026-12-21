@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog
                                QStatusBar, QTabWidget, QVBoxLayout, QWidget, QPlainTextEdit,
                                QLineEdit, QAbstractSpinBox)
 
-from .. import APP_NAME, __version__
+from .. import APP_NAME, IS_BETA, __version__
 from .. import formats
 from ..media import probe
 from ..models import Cue, Project, Word, cue_at
@@ -40,7 +40,7 @@ def fmt_time(t: float) -> str:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} - Subtitle Studio")
+        self.setWindowTitle(f"{APP_NAME} {'Beta ' if IS_BETA else ''}- Subtitle Studio")
         self.resize(1440, 900)
         self.settings = QSettings("CaptionCraft", "CaptionCraft")
         self.project = Project()
@@ -157,7 +157,18 @@ class MainWindow(QMainWindow):
         self.btn_update = QPushButton("⟳  Check for updates")
         self.btn_update.setToolTip(f"You have version {__version__}. Click to get the latest from GitHub.")
         self.btn_update.clicked.connect(self.update_clicked)
-        self.menuBar().setCornerWidget(self.btn_update, Qt.TopRightCorner)
+        self._corner = corner = QWidget()   # keep a reference (else Python frees it)
+        ch = QHBoxLayout(corner)
+        ch.setContentsMargins(0, 2, 6, 2)
+        if IS_BETA:
+            beta = QLabel(f"BETA  ·  v{__version__.split('-')[0]}")
+            beta.setToolTip("This is a beta version - some things may not work perfectly yet.\n"
+                            "Please report problems on GitHub (Help > Report a problem).")
+            beta.setStyleSheet("background:#FFB020; color:#1b1c22; font-weight:700; "
+                               "border-radius:4px; padding:2px 8px; font-size:11px;")
+            ch.addWidget(beta)
+        ch.addWidget(self.btn_update)
+        self.menuBar().setCornerWidget(corner, Qt.TopRightCorner)
         self._latest = None
         self.upd_check = None
         self.upd_apply = None
@@ -212,6 +223,8 @@ class MainWindow(QMainWindow):
         self._act(m, "Check for updates...", lambda: self.check_updates(silent=False))
         self._act(m, "Download page on GitHub", lambda: __import__("webbrowser").open(
             "https://github.com/PixelMonkLab/CaptionCraft/releases/latest"))
+        self._act(m, "Report a problem...", lambda: __import__("webbrowser").open(
+            "https://github.com/PixelMonkLab/CaptionCraft/issues/new"))
         m.addSeparator()
         self._act(m, "Keyboard shortcuts", self.show_shortcuts)
         self._act(m, "Open models folder", self.open_models_folder)
@@ -352,7 +365,7 @@ class MainWindow(QMainWindow):
         self.wave_worker = WaveformWorker(path, self)
         self.wave_worker.done.connect(self._on_wave)
         self.wave_worker.start()
-        self.setWindowTitle(f"{APP_NAME} - {Path(path).name}")
+        self.setWindowTitle(f"{APP_NAME}{' Beta' if IS_BETA else ''} - {Path(path).name}")
         self.gen_panel.status.setText(
             f"Loaded {Path(path).name}  •  {info.width}x{info.height}  •  {fmt_time(info.duration)}"
             + ("" if info.has_audio else "  •  NO AUDIO TRACK"))
@@ -958,7 +971,7 @@ Preview: drag the subtitle up/down to reposition it.""")
 
     def about(self):
         QMessageBox.about(self, f"About {APP_NAME}",
-                          f"<b>{APP_NAME} {__version__}</b><br>Native subtitle studio.<br><br>"
+                          f"<b>{APP_NAME} {__version__}</b>" + (" <span style='color:#FFB020'>(Beta)</span>" if IS_BETA else "") + "<br>Native subtitle studio.<br><br>"
                           "Speech recognition: faster-whisper (OpenAI Whisper, offline)<br>"
                           "Video: FFmpeg + libass<br>UI: Qt (PySide6)")
 

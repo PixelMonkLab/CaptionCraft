@@ -56,7 +56,15 @@ def _get(url: str, timeout: float = 20) -> bytes:
 
 
 def _vtuple(v: str) -> Tuple[int, ...]:
-    return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
+    """'1.2.3' -> (1,2,3,1,0); '1.2.3-beta.4' -> (1,2,3,0,4). Finals sort after betas."""
+    v = v.strip().lstrip("vV")
+    main, _, pre = v.partition("-")
+    nums = [int(x) for x in re.findall(r"\d+", main)[:3]]
+    nums += [0] * (3 - len(nums))
+    if pre:
+        pn = re.findall(r"\d+", pre)
+        return (*nums, 0, int(pn[0]) if pn else 0)
+    return (*nums, 1, 0)
 
 
 def latest_version() -> str:
