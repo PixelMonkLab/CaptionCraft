@@ -22,24 +22,34 @@ permissions:
   contents: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        shell: python
+        env:
+          WANT: ${{ inputs.platforms || 'all' }}
+        run: |
+          import json, os
+          allp = [
+              {"os": "macos-latest", "asset": "CaptionCraft-macOS-AppleSilicon.zip", "key": "mac"},
+              {"os": "windows-latest", "asset": "CaptionCraft-Windows.zip", "key": "windows"},
+              {"os": "ubuntu-22.04", "asset": "CaptionCraft-Linux.tar.gz", "key": "linux"},
+          ]
+          want = (os.environ.get("WANT") or "all").lower()
+          sel = [p for p in allp if want == "all" or p["key"] in want]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrix=" + json.dumps({"include": sel}) + "\n")
+
   build:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest          # Apple Silicon (M1/M2/M3/M4)
-            asset: CaptionCraft-macOS-AppleSilicon.zip
-          - os: windows-latest
-            asset: CaptionCraft-Windows.zip
-          - os: ubuntu-22.04
-            asset: CaptionCraft-Linux.tar.gz
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    if: >-
-      ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == '' || inputs.platforms == 'all' ||
-          (inputs.platforms == 'mac' && startsWith(matrix.os, 'macos')) ||
-          (inputs.platforms == 'windows' && startsWith(matrix.os, 'windows')) ||
-          (inputs.platforms == 'linux' && startsWith(matrix.os, 'ubuntu')) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
