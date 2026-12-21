@@ -59,7 +59,91 @@ def tokenize_script(script: str) -> List[Tuple[str, int]]:
     return out
 
 
-def align_script_words(script: str, heard: List[Word], duration: float) -> List[Tuple[Word, int]]:
+def _sim(a: str, b: str, _cache={}) -> float:
+    if a == b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    la, lb = len(a), len(b)
+    if min(la, lb) / max(la, lb) < 0.4:
+        return 0.0
+    key = (a, b)
+    v = _cache.get(key)
+    if v is None:
+        v = difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+        if len(_cache) > 200000:
+            _cache.clear()
+        _cache[key] = v
+    return v
+
+
+GAP = -0.45
+
+
+def _nw(a: List[str], b: List[str], i0: int, j0: int):
+    """Needleman-Wunsch on a small region. Returns [(i, j)] diagonal pairs (absolute idx)."""
+    n, m = len(a), len(b)
+    if n == 0 or m == 0:
+        return []
+    if n * m > 250000:                          # huge unanchored region: split it in two
+        hn, hm = n // 2, m // 2
+        return _nw(a[:hn], b[:hm], i0, j0) + _nw(a[hn:], b[hm:], i0 + hn, j0 + hm)
+    F = [[0.0] * (m + 1) for _ in range(n + 1)]
+    T = [[0] * (m + 1) for _ in range(n + 1)]   # 0 diag, 1 up (skip script), 2 left (skip heard)
+    for i in range(1, n + 1):
+        F[i][0] = F[i - 1][0] + GAP
+        T[i][0] = 1
+    for j in range(1, m + 1):
+        F[0][j] = F[0][j - 1] + GAP
+        T[0][j] = 2
+    for i in range(1, n + 1):
+        ai = a[i - 1]
+        Fi, Fp, Ti = F[i], F[i - 1], T[i]
+        for j in range(1, m + 1):
+            d = Fp[j - 1] + 2.0 * _sim(ai, b[j - 1]) - 1.0
+            u = Fp[j] + GAP
+            l = Fi[j - 1] + GAP
+            if d >= u and d >= l:
+                Fi[j], Ti[j] = d, 0
+            elif u >= l:
+                Fi[j], Ti[j] = u, 1
+            else:
+                Fi[j], Ti[j] = l, 2
+    pairs = []
+    i, j = n, m
+    while i > 0 and j > 0:
+        t = T[i][j]
+        if t == 0:
+            if _sim(a[i - 1], b[j - 1]) >= 0.34:
+                pairs.append((i0 + i - 1, j0 + j - 1))
+            i, j = i - 1, j - 1
+        elif t == 1:
+            i -= 1
+        else:
+            j -= 1
+    return pairs[::-1]
+
+
+def _match(s_norm: List[str], h_norm: List[str]):
+    """Script<->heard word pairs: exact runs of 3+ words are trusted anchors,
+    the regions between them are aligned with fuzzy (sound-alike) matching."""
+    sm = difflib.SequenceMatcher(None, s_norm, h_norm, autojunk=False)
+    blocks = [b for b in sm.get_matching_blocks() if b.size >= 3 or (b.size >= 2 and
+              sum(len(s_norm[b.a + k]) for k in range(b.size)) >= 8)]
+    pairs = []
+    pi = pj = 0
+    for blk in blocks + [difflib.Match(len(s_norm), len(h_norm), 0)]:
+        if blk.a < pi or blk.b < pj:
+            continue
+        pairs += _nw(s_norm[pi:blk.a], h_norm[pj:blk.b], pi, pj)
+        for k in range(blk.size):
+            pairs.append((blk.a + k, blk.b + k))
+        pi, pj = blk.a + blk.size, blk.b + blk.size
+    return pairs
+
+
+def align_script_words(script: str, heard: List[Word], duration: float,
+                       activity=None, hop: float = 0.02) -> List[Tuple[Word, int]]:
     """Return (timed script word, line_index) for every script token."""
     tokens = tokenize_script(script)
     if not tokens:
@@ -70,27 +154,17 @@ def align_script_words(script: str, heard: List[Word], duration: float) -> List[
 
     starts: List[Optional[float]] = [None] * len(tokens)
     ends: List[Optional[float]] = [None] * len(tokens)
-
     if h_words:
-        sm = difflib.SequenceMatcher(None, s_norm, h_norm, autojunk=False)
-        for tag, i1, i2, j1, j2 in sm.get_opcodes():
-            if tag == "equal":
-                for k in range(i2 - i1):
-                    starts[i1 + k] = h_words[j1 + k].start
-                    ends[i1 + k] = h_words[j1 + k].end
-            elif tag == "replace":
-                t0, t1 = h_words[j1].start, h_words[j2 - 1].end
-                lens = [max(1, len(s_norm[i])) for i in range(i1, i2)]
-                total = sum(lens)
-                t = t0
-                for idx, i in enumerate(range(i1, i2)):
-                    d = (t1 - t0) * lens[idx] / total
-                    starts[i], ends[i] = t, t + d
-                    t += d
-            # "delete": script words not heard -> interpolated below
-            # "insert": heard words not in script -> ignored
+        last_end = -1.0
+        for i, j in _match(s_norm, h_norm):
+            w = h_words[j]
+            if w.start < last_end - 0.05:        # keep timing monotonic
+                continue
+            starts[i], ends[i] = w.start, w.end
+            last_end = w.end
+        _drop_impossible(tokens, s_norm, starts, ends)
 
-    _interpolate(tokens, s_norm, starts, ends, duration)
+    _interpolate(tokens, s_norm, starts, ends, duration, activity, hop)
 
     out = []
     for i, (tok, line) in enumerate(tokens):
@@ -99,11 +173,76 @@ def align_script_words(script: str, heard: List[Word], duration: float) -> List[
     return out
 
 
+def _drop_impossible(tokens, s_norm, starts, ends, max_cps: float = 28.0):
+    """Remove anchors that would force an impossible reading speed (a wrong match),
+    preferring to keep anchors that are part of a run of consecutive matches."""
+    def run_len(i):
+        k, n = i, 1
+        while k - 1 >= 0 and starts[k - 1] is not None:
+            k -= 1
+            n += 1
+        k = i
+        while k + 1 < len(starts) and starts[k + 1] is not None:
+            k += 1
+            n += 1
+        return n
+
+    for _ in range(len(tokens)):
+        idx = [i for i in range(len(tokens)) if starts[i] is not None]
+        bad = None
+        for k in range(1, len(idx)):
+            a, b = idx[k - 1], idx[k]
+            if b == a + 1:
+                continue
+            chars = sum(max(1, len(s_norm[q])) + 1 for q in range(a + 1, b))
+            room = starts[b] - ends[a]
+            if chars / max(room, 0.05) > max_cps:
+                bad = a if run_len(a) < run_len(b) else b
+                break
+        if bad is None:
+            return
+        starts[bad] = ends[bad] = None
+
+
 def _is_cjk(tok: str) -> bool:
     return len(tok) == 1 and unicodedata.east_asian_width(tok) in ("W", "F")
 
 
-def _interpolate(tokens, s_norm, starts, ends, duration):
+def _spread(t0: float, t1: float, weights: List[float], activity, hop: float):
+    """Place words between t0 and t1 proportionally to their length, using only the
+    parts of that stretch that contain sound (so nothing is crammed or put on silence)."""
+    total = sum(weights) or 1.0
+    span = max(0.0, t1 - t0)
+    out = []
+    frames = None
+    if activity is not None and span > 0.3:
+        a, b = int(t0 / hop), min(len(activity), int(t1 / hop))
+        if b - a >= 3:
+            seg = activity[a:b]
+            on = [a + k for k, v in enumerate(seg) if v]
+            if len(on) >= max(3, len(weights)):
+                frames = on
+    if frames is None:
+        t = t0
+        for w in weights:
+            d = span * w / total
+            out.append((t, t + d))
+            t += d
+        return out
+    nf = len(frames)
+    acc = 0.0
+    for w in weights:
+        f0 = int(nf * acc / total)
+        acc += w
+        f1 = max(f0 + 1, int(nf * acc / total))
+        f1 = min(f1, nf)
+        s = frames[min(f0, nf - 1)] * hop
+        e = (frames[f1 - 1] + 1) * hop
+        out.append((max(t0, s), min(t1, max(e, s + 0.05))))
+    return out
+
+
+def _interpolate(tokens, s_norm, starts, ends, duration, activity=None, hop=0.02):
     n = len(tokens)
     if duration <= 0:
         known = [e for e in ends if e is not None]
@@ -120,15 +259,10 @@ def _interpolate(tokens, s_norm, starts, ends, duration):
         t1 = starts[j] if j < n else duration
         if t1 < t0:
             t1 = t0
-        lens = [max(1, len(s_norm[k])) for k in range(i, j)]
-        total = sum(lens)
-        t = t0
-        for idx, k in enumerate(range(i, j)):
-            d = (t1 - t0) * lens[idx] / total
-            starts[k], ends[k] = t, t + d
-            t += d
+        weights = [max(1, len(s_norm[k])) + 1 for k in range(i, j)]
+        for k, (a, b) in zip(range(i, j), _spread(t0, t1, weights, activity, hop)):
+            starts[k], ends[k] = a, b
         i = j
-    # guarantee monotonic, non-overlapping timing
     for k in range(1, n):
         if starts[k] < ends[k - 1] - 1e-6 and starts[k] < starts[k - 1]:
             starts[k] = ends[k - 1]
@@ -137,9 +271,10 @@ def _interpolate(tokens, s_norm, starts, ends, duration):
 
 
 def script_to_cues(script: str, heard: List[Word], duration: float,
-                   settings: SegmentSettings, lines_as_cues: bool) -> Tuple[List[Cue], List[Word]]:
+                   settings: SegmentSettings, lines_as_cues: bool,
+                   activity=None) -> Tuple[List[Cue], List[Word]]:
     """Align script and build cues. Returns (cues, timed_script_words)."""
-    timed = align_script_words(script, heard, duration)
+    timed = align_script_words(script, heard, duration, activity)
     words = [w for w, _ in timed]
     if not timed:
         return [], []

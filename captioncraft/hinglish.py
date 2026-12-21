@@ -64,7 +64,16 @@ COMMON = {
     "जाएगी": "jayegi", "जाएंगे": "jayenge", "जाए": "jaye", "आएगा": "aayega", "आएगी": "aayegi",
     "आएंगे": "aayenge", "दिखाएंगे": "dikhayenge", "बताएंगे": "batayenge", "सिखाएंगे": "sikhayenge",
     "तरफ": "taraf", "तरफ़": "taraf", "साफ": "saaf", "साफ़": "saaf", "हुए": "hue", "हुई": "hui",
-    "बहन": "behen", "बहनें": "behnein", "चाय": "chai", "कई": "kai", "इन्हीं": "inhi", "उन्हीं": "unhi", "छह": "chhah", "दबाइए": "dabaaiye",
+    "बहन": "behen", "बहनें": "behnein", "चाय": "chai", "कई": "kai", "ज़्यादातर": "zyadatar", "ज्यादातर": "zyadatar", "ढाई": "dhaai", "लाख": "lakh",
+    "वालों": "walon", "वालो": "walo",
+    # common misspellings the speech engine makes (nukta / matra missing)
+    "एसा": "aisa", "एसी": "aisi", "एसे": "aise", "चीज": "cheez", "चीजें": "cheezein", "चीज़": "cheez",
+    "चीज़ें": "cheezein", "जरूरत": "zaroorat", "ज़रूरत": "zaroorat", "जरुरत": "zaroorat", "बाजार": "bazaar",
+    "बाज़ार": "bazaar", "आवाज": "awaaz", "आवाज़": "awaaz", "तेज": "tez", "तेज़": "tez", "रोज": "roz",
+    "रोज़": "roz", "जिंदगी": "zindagi", "नजर": "nazar", "नज़र": "nazar", "हजार": "hazaar", "हज़ार": "hazaar",
+    "इंतजार": "intezaar", "इंतज़ार": "intezaar", "खुद": "khud", "ख़ुद": "khud", "महंगी": "mehngi",
+    "महँगी": "mehngi", "महंगा": "mehnga", "महँगा": "mehnga", "महंगे": "mehnge", "महँगे": "mehnge",
+    "वजे": "wajah", "वजह": "wajah", "वजहें": "wajahein", "हमारे": "hamare", "इन्हीं": "inhi", "उन्हीं": "unhi", "छह": "chhah", "दबाइए": "dabaaiye",
     "हां": "haan", "दोनों": "dono", "दोनो": "dono", "हाँ": "haan", "ना": "na", "न": "na", "मत": "mat", "बात": "baat", "लोग": "log",
     "लोगों": "logon", "समय": "samay", "साथ": "saath", "बाद": "baad", "पहले": "pehle", "यानी": "yaani",
     "होता": "hota", "होती": "hoti", "होते": "hote", "होगा": "hoga", "होगी": "hogi", "होंगे": "honge",
@@ -143,8 +152,9 @@ def translit_word(word: str) -> str:
     if "-" in word.strip("-"):                       # छोटे-छोटे -> chhote-chhote
         return "-".join(translit_word(p) for p in word.split("-"))
     w = unicodedata.normalize("NFC", word)
-    if w in COMMON:
-        return COMMON[w]
+    hit = COMMON.get(w) or COMMON.get(w.replace("ँ", "ं")) or COMMON.get(w.replace("ं", "ँ"))
+    if hit:
+        return hit
     from .english_words import english_for
     en = english_for(w)
     if en:

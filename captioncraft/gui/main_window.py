@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
                                QMainWindow, QMessageBox, QPushButton, QSlider, QSplitter,
                                QStatusBar, QTabWidget, QVBoxLayout, QWidget, QPlainTextEdit,
                                QLineEdit, QAbstractSpinBox)
@@ -140,9 +140,16 @@ class MainWindow(QMainWindow):
         left.setSizes([560, 300])
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.gen_panel, "🎙  Generate")
-        self.tabs.addTab(self.style_panel, "🎨  Style")
-        self.tabs.addTab(self.export_panel, "📤  Export")
+        self.tabs.addTab(self.gen_panel, "1 · Generate")
+        self.tabs.addTab(self.style_panel, "2 · Style")
+        self.tabs.addTab(self.export_panel, "3 · Export")
+        self.tabs.setDocumentMode(False)
+        self.tabs.tabBar().setExpanding(True)
+        self.tabs.setStyleSheet("""
+            QTabWidget::pane { margin-top: 2px; }
+            QTabBar::tab { min-height: 30px; font-weight: 600; padding: 6px 10px; }
+            QTabBar::tab:selected { background: #7C5CFF; color: white; border-color: #7C5CFF; }
+        """)
         self.tabs.setMinimumWidth(460)
 
         main = QSplitter(Qt.Horizontal)
@@ -153,7 +160,7 @@ class MainWindow(QMainWindow):
         central = QWidget()
         cl = QVBoxLayout(central)
         cl.setContentsMargins(8, 6, 8, 4)
-        cl.setSpacing(6)
+        cl.setSpacing(10)
         cl.addWidget(self._build_header())
         cl.addWidget(main, 1)
         self.setCentralWidget(central)
@@ -163,25 +170,12 @@ class MainWindow(QMainWindow):
         self._connect()
         self._restore_settings()
 
-        self.btn_update = QPushButton("⟳  Check for updates")
-        self.btn_update.setToolTip(f"You have version {__version__}. Click to get the latest from GitHub.")
-        self.btn_update.clicked.connect(self.update_clicked)
-        self._corner = corner = QWidget()   # keep a reference (else Python frees it)
-        ch = QHBoxLayout(corner)
-        ch.setContentsMargins(0, 2, 6, 2)
-        if IS_BETA:
-            beta = QLabel(f"BETA  ·  v{__version__.split('-')[0]}")
-            beta.setToolTip("This is a beta version - some things may not work perfectly yet.\n"
-                            "Please report problems on GitHub (Help > Report a problem).")
-            beta.setStyleSheet("background:#FFB020; color:#1b1c22; font-weight:700; "
-                               "border-radius:4px; padding:2px 8px; font-size:11px;")
-            ch.addWidget(beta)
-        ch.addWidget(self.btn_update)
-        self.menuBar().setCornerWidget(corner, Qt.TopRightCorner)
         self._latest = None
         self.upd_check = None
         self.upd_apply = None
         QTimer.singleShot(3000, lambda: self.check_updates(silent=True))
+
+        QApplication.instance().installEventFilter(self)
 
         self.tick = QTimer(self)
         self.tick.setInterval(33)
@@ -211,31 +205,32 @@ class MainWindow(QMainWindow):
         logo = QLabel("CaptionCraft")
         logo.setObjectName("logo")
         h.addWidget(logo)
+        h.addSpacing(16)
+        open_btn = QPushButton("📂  Open video")
+        open_btn.setObjectName("primary")
+        open_btn.setToolTip("Open a video or audio file (Ctrl+O). You can also drag it onto the preview.")
+        open_btn.clicked.connect(self.open_video_dialog)
+        h.addWidget(open_btn)
+        save_btn = QPushButton("💾  Save project")
+        save_btn.setToolTip("Save everything (subtitles, style, settings) to continue later (Ctrl+S)")
+        save_btn.clicked.connect(lambda: self.save_project())
+        h.addWidget(save_btn)
+        h.addSpacing(16)
         self.file_lbl = QLabel("No video yet - open or drop one to start")
         self.file_lbl.setObjectName("tag")
-        h.addSpacing(12)
         h.addWidget(self.file_lbl, 1)
-        for text, tip, fn, primary in [
-            ("📂  Open video", "Open a video or audio file (Ctrl+O)", self.open_video_dialog, False),
-            ("✨  Generate", "Create subtitles for this video", self._header_generate, True),
-            ("📤  Export", "Save subtitle files (Ctrl+E)", self._header_export, False),
-            ("🔥  Burn video", "Make a new MP4 with the subtitles drawn on it", self.burn, False),
-        ]:
-            b = QPushButton(text)
-            b.setToolTip(tip)
-            if primary:
-                b.setObjectName("primary")
-            b.clicked.connect(fn)
-            h.addWidget(b)
+        if IS_BETA:
+            beta = QLabel(f"BETA · v{__version__}")
+            beta.setToolTip("This is a beta version - some things may not work perfectly yet.\n"
+                            "Please report problems: Help > Report a problem.")
+            beta.setStyleSheet("background:#FFB020; color:#1b1c22; font-weight:700; "
+                               "border-radius:5px; padding:3px 8px; font-size:11px;")
+            h.addWidget(beta)
+        self.btn_update = QPushButton("⟳  Check for updates")
+        self.btn_update.setToolTip(f"You have version {__version__}. Click to get the latest from GitHub.")
+        self.btn_update.clicked.connect(self.update_clicked)
+        h.addWidget(self.btn_update)
         return bar
-
-    def _header_generate(self):
-        self.tabs.setCurrentIndex(0)
-        self.generate()
-
-    def _header_export(self):
-        self.tabs.setCurrentIndex(2)
-        self.export_files()
 
     # ================================================================ menu
     def _build_menu(self):
@@ -330,6 +325,8 @@ class MainWindow(QMainWindow):
         self.gen_panel.cancelRequested.connect(lambda: self.gen_worker and self.gen_worker.cancel())
         self.gen_panel.resegmentRequested.connect(self.resegment)
         self.style_panel.styleChanged.connect(self._on_style_changed)
+        self.style_panel.templatePicked.connect(
+            lambda: self.project.video_path and self.auto_fit(self.project.video_width, self.project.video_height))
         self.export_panel.exportRequested.connect(self.export_files)
         self.export_panel.burnRequested.connect(self.burn)
         self.export_panel.burnCancel.connect(lambda: self.burn_worker and self.burn_worker.cancel())
@@ -349,9 +346,19 @@ class MainWindow(QMainWindow):
     def _restore_settings(self):
         s = self.settings
         g = self.gen_panel
-        i = g.model.findData(s.value("model", "small"))
+        model = s.value("model", "large-v3-turbo")
+        if not s.value("v4_turbo_default"):        # one-time: move old 'small' default to turbo
+            if model == "small":
+                model = "large-v3-turbo"
+            s.setValue("v4_turbo_default", 1)
+        i = g.model.findData(model)
         if i >= 0:
             g.model.setCurrentIndex(i)
+        i = g.hindi.findData(s.value("hindi_style", "hinglish"))
+        if i >= 0:
+            g.hindi.setCurrentIndex(i)
+        g.hotwords.setText(s.value("hotwords", "") or "")
+        g.recover.setChecked(str(s.value("recover", "true")).lower() in ("true", "1"))
         i = g.language.findData(s.value("language", "hi"))
         if i >= 0:
             g.language.setCurrentIndex(i)
@@ -363,9 +370,26 @@ class MainWindow(QMainWindow):
         s = self.settings
         s.setValue("model", self.gen_panel.model.currentData())
         s.setValue("language", self.gen_panel.language.currentData())
+        s.setValue("hindi_style", self.gen_panel.hindi.currentData())
+        s.setValue("hotwords", self.gen_panel.hotwords.text())
+        s.setValue("recover", self.gen_panel.recover.isChecked())
         s.setValue("geometry", self.saveGeometry())
 
     # ================================================================ keyboard
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.KeyPress and e.key() == Qt.Key_Space and not e.modifiers() \
+                and self.isActiveWindow():
+            fw = QApplication.focusWidget()
+            typing = isinstance(fw, (QPlainTextEdit, QLineEdit, QAbstractSpinBox, QComboBox)) or \
+                (fw is not None and fw.inherits("QAbstractItemView") and
+                 self.table.state() == self.table.State.EditingState) or \
+                (fw is not None and fw.parent() is not None and isinstance(fw.parent(), QPlainTextEdit))
+            if not typing:
+                self.toggle_play()
+                return True
+        return super().eventFilter(obj, e)
+
     def keyPressEvent(self, e):
         fw = self.focusWidget()
         typing = isinstance(fw, (QPlainTextEdit, QLineEdit, QAbstractSpinBox))
@@ -431,7 +455,7 @@ class MainWindow(QMainWindow):
         self._thumb_bg_pending = True
         self.file_lbl.setText(f"🎬  {Path(path).name}   ·   {info.width}×{info.height}   ·   {fmt_time(info.duration)}")
         self.wave_worker = WaveformWorker(path, self)
-        self.wave_worker.done.connect(self._on_wave)
+        self.wave_worker.done.connect(lambda peaks, p=path: self._on_wave(peaks) if p == self.project.video_path else None)
         self.wave_worker.start()
         self.setWindowTitle(f"{APP_NAME}{' Beta' if IS_BETA else ''} - {Path(path).name}")
         self.gen_panel.status.setText(
@@ -439,19 +463,39 @@ class MainWindow(QMainWindow):
             + ("" if info.has_audio else "  •  NO AUDIO TRACK") + (f"\n{fit_note}" if fit_note else ""))
         self.statusBar().showMessage("Video loaded. Go to Generate and click 'Generate subtitles'.", 6000)
 
-    def auto_fit(self, w: int, h: int) -> str:
-        """Adapt line length and position to the video's orientation so subtitles fit the frame."""
+    def auto_fit(self, w: int, h: int, quiet: bool = False) -> str:
+        """Adapt line length, font size and position to the video's orientation so
+        subtitles always fit the frame on one line (natural phrases, like a hand-made SRT)."""
+        if not w or not h:
+            return ""
         ori = orientation(w, h)
         st = self.project.style
         px, _ = play_res(w, h)
-        char_w = st.font_size * (0.62 if st.bold else 0.56) * (1.12 if st.uppercase else 1.0)
-        chars = int((px - st.margin_l - st.margin_r) / max(1.0, char_w) * 0.85)
-        chars = max(10, chars)
         g = self.gen_panel
+        # undo an earlier automatic font reduction before re-fitting
+        auto = getattr(self, "_auto_font", None)
+        if auto and auto[0] == st.name and abs(st.font_size - auto[2]) < 0.01:
+            st.font_size = auto[1]
+        self._auto_font = None
+
+        def fit_chars(size):
+            cw = size * (0.62 if st.bold else 0.56) * (1.12 if st.uppercase else 1.0)
+            return int((px - st.margin_l - st.margin_r) / max(1.0, cw) * 0.85)
+
+        preset = g._seg_presets.get(g.seg_preset.currentText())
+        want = preset.max_chars_per_line if preset else g.max_chars.value()
+        chars = fit_chars(st.font_size)
+        note = ""
         if g.words_per.value() == 0:
-            preset = g._seg_presets.get(g.seg_preset.currentText())
-            want = preset.max_chars_per_line if preset else g.max_chars.value()
-            chars = min(want, chars)
+            if chars < min(want, 34) and st.font_size <= 64:
+                # normal caption styles: shrink the font a little instead of chopping phrases
+                new_size = max(36.0, st.font_size * chars / min(want, 34))
+                if new_size < st.font_size:
+                    self._auto_font = (st.name, st.font_size, new_size)
+                    st.font_size = round(new_size)
+                    note = f", font {int(self._auto_font[1])}→{int(st.font_size)}px"
+                    chars = fit_chars(st.font_size)
+            chars = max(10, min(want, chars))
             g.max_chars.setValue(chars)
         row = (st.alignment - 1) // 3
         if ori == "vertical" and row == 0 and st.margin_v < 200:
@@ -462,8 +506,9 @@ class MainWindow(QMainWindow):
         self.canvas.update()
         label = {"vertical": "Vertical (9:16) video", "square": "Square video",
                  "horizontal": "Horizontal (16:9) video"}[ori]
-        msg = f"{label} detected - subtitles auto-sized to fit ({chars} characters per line)."
-        self.statusBar().showMessage(msg, 8000)
+        msg = f"{label} detected - subtitles sized to fit ({g.max_chars.value()} characters per line{note})."
+        if not quiet:
+            self.statusBar().showMessage(msg, 8000)
         return msg
 
     def _maybe_thumb_bg(self, _frame):
@@ -567,6 +612,9 @@ class MainWindow(QMainWindow):
         lang = f" • language: {res.language}" if res.language else ""
         self.gen_panel.status.setText(f"Done: {len(res.cues)} subtitles{lang}. Review them below, then Style and Export.")
         self.statusBar().showMessage("Subtitles generated.", 5000)
+        if getattr(res, "warning", ""):
+            self.gen_panel.status.setText("⚠ " + res.warning)
+            QMessageBox.warning(self, "Please check", res.warning)
 
     def _on_gen_failed(self, msg):
         self.gen_panel.set_busy(False)
@@ -740,14 +788,15 @@ class MainWindow(QMainWindow):
         self.push_undo()
         d = ms / 1000
         targets = [self.project.cues[r] for r in rows] if scope == "selected" else self.project.cues
+        done = set()
+        pool = [w for c in targets for w in c.words] + (self.project.words if scope == "all" else [])
+        for w in pool:
+            if id(w) not in done:
+                done.add(id(w))
+                w.start, w.end = max(0.0, w.start + d), max(0.0, w.end + d)
         for c in targets:
             c.start = max(0.0, c.start + d)
             c.end = max(c.start + 0.05, c.end + d)
-            for w in c.words:
-                w.start, w.end = max(0.0, w.start + d), max(0.0, w.end + d)
-        if scope == "all":
-            for w in self.project.words:
-                w.start, w.end = max(0.0, w.start + d), max(0.0, w.end + d)
         self._after_edit()
 
     def find_replace(self):
@@ -761,17 +810,22 @@ class MainWindow(QMainWindow):
             return
         self.push_undo()
         n = 0
+        done = set()
         for c in self.project.cues:
             if find in c.text:
                 n += c.text.count(find)
                 c.text = c.text.replace(find, rep)
                 if c.words:
                     for w in c.words:
-                        w.text = w.text.replace(find, rep)
+                        if id(w) not in done:
+                            done.add(id(w))
+                            w.text = w.text.replace(find, rep)
                     if not c.words_match_text():
                         c.words = []
         for w in self.project.words:
-            w.text = w.text.replace(find, rep)
+            if id(w) not in done:
+                done.add(id(w))
+                w.text = w.text.replace(find, rep)
         self._after_edit()
         self.statusBar().showMessage(f"Replaced {n} occurrence(s).", 5000)
 

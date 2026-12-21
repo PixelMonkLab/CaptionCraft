@@ -68,7 +68,7 @@ def builtin_styles() -> Dict[str, SubtitleStyle]:
 
 def segment_presets() -> Dict[str, SegmentSettings]:
     return {
-        "★ CaptionCraft Standard (1 line, natural phrases)": SegmentSettings(),
+        "★ CaptionCraft Standard": SegmentSettings(),
         "Standard (2 lines, 42 chars)": SegmentSettings(max_chars_per_line=42, max_lines=2, max_duration=6.0,
                                                         min_duration=0.8, min_gap=0.06, pause_split=0.7,
                                                         extend_to_fill=0.4),

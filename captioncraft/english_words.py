@@ -83,7 +83,7 @@ charger: चार्जर
 data: डेटा डाटा
 password: पासवर्ड
 account: अकाउंट अकॉउंट
-login: लॉगिन लॉग इन
+login: लॉगिन
 email: ईमेल
 message: मैसेज मेसेज
 messages: मैसेजेस
@@ -325,7 +325,7 @@ last: लास्ट
 main: मेन
 characters: कैरेक्टर्स करैक्टर्स कैरक्टर्स
 character: कैरेक्टर करैक्टर कैरक्टर
-Gemini: जेमिनी जैमिनी
+Gemini: जेमिनी जैमिनी जेमनाई जैमनाई जमनाई जेमनी जेमिनाई जैमिनाई
 ideas: आइडियाज़ आइडियाज आईडियाज़ आइडियास
 twist: ट्विस्ट
 animated: एनिमेटेड एनीमेटेड
@@ -403,6 +403,35 @@ dialogues: डायलॉग्स
 input: इनपुट
 output: आउटपुट
 quick: क्विक
+suit: सूट
+agent: एजेंट एजेन्ट
+skill: स्किल
+planner: प्लानर
+travel-planner: ट्रैवल-प्लानर
+slash: स्लैश
+brief: ब्रीफ
+dates: डेट्स
+date: डेट
+table: टेबल
+destination: डेस्टिनेशन
+destinations: डेस्टिनेशंस डेस्टिनेशन्स
+budget: बजट
+trip: ट्रिप
+visa: वीज़ा वीजा
+passport: पासपोर्ट
+flight: फ्लाइट
+season: सीज़न सीजन
+rates: रेट्स
+rate: रेट
+booking: बुकिंग
+instructions: इंस्ट्रक्शंस इंस्ट्रक्शन्स
+menu: मेन्यू मेनू
+send: सेंड
+planning: प्लानिंग
+rules: रूल्स
+surprise: सरप्राइज़ सरप्राइज
+jet: जेट
+lag: लैग
 lighting: लाइटिंग
 park: पार्क
 shorts: शॉर्ट्स

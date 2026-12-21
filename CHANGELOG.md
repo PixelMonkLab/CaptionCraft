@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.0.0-beta.5
+- Fixed: **script mode skipped the start** and squeezed the first lines into a split second. The script was
+  given to the speech engine as a hint, which makes Whisper skip audio it thinks it already "knows".
+  Now only names/English words from the script are used as hints, and words are matched fuzzily
+  (sound-alike), so mis-heard words still line up. Unheard words are placed only where there is sound.
+- Fixed: **parts of the video with no subtitles** in audio mode. Gentler silence filter, low-confidence
+  Hindi is no longer thrown away, and a new second pass re-listens to any part that has sound but no
+  subtitles (with checks so music does not become fake text).
+- Better Hindi: **Large v3 Turbo** is now the default model (Small often mishears Hindi), Urdu-detected
+  speech is treated as Hindi, new **Names & special words** box (e.g. Gemini, Joshi, Dubai).
+- Hinglish: fixed "इन" becoming "login", जाएँगे spellings, common mishearings (esa→aisa, cheej→cheez,
+  jamnayi→Gemini), more English words (agent, skill, budget, visa, booking...)
+- Warning when part of your script is not spoken in the video (wrong script?)
+- Vertical videos: keeps natural phrase length and slightly reduces the font instead of chopping lines
+- UI: header no longer has Generate/Export buttons above the tabs (no more mis-clicks); numbered step
+  tabs; Update button + BETA badge now visible on Mac; nothing is cut off on the right
+- Fixed: Space after clicking a button re-pressed that button (now always play/pause);
+  Shift all / Find & replace could apply twice; typing in the list replaced a subtitle by accident;
+  waveform of a previous video could appear
+
 ## v1.0.0-beta.4
 - New: **Template gallery** in the Style tab - 20 templates shown as live preview cards on your own video
   (YouTube box, Netflix, Reels karaoke, Hormozi pop, MrBeast bold, Neon glow, Kids comic, News, Podcast...)

@@ -21,6 +21,10 @@ from ..transcriber import LANGUAGES, MODELS
 
 
 def _scroll(inner: QWidget) -> QScrollArea:
+    for cb in inner.findChildren(QComboBox):
+        cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        cb.setMinimumContentsLength(10)
+    inner.setMinimumWidth(0)
     sa = QScrollArea()
     sa.setWidgetResizable(True)
     sa.setWidget(inner)
@@ -69,7 +73,11 @@ class GeneratePanel(QWidget):
         self.model = QComboBox()
         for key, desc in MODELS:
             self.model.addItem(desc, key)
-        self.model.setCurrentIndex(2)
+        self.model.setCurrentIndex(0)
+        self.model_hint = QLabel("")
+        self.model_hint.setWordWrap(True)
+        self.model_hint.setStyleSheet("color:#FFB020; font-size:11px")
+        self.model.currentIndexChanged.connect(self._update_enabled)
         self.language = QComboBox()
         for code, name in LANGUAGES:
             self.language.addItem(name if not code else f"{name} ({code})", code)
@@ -82,19 +90,30 @@ class GeneratePanel(QWidget):
         self.device.addItem("CPU", "cpu")
         self.device.addItem("NVIDIA GPU (CUDA)", "cuda")
         self.hindi = QComboBox()
-        self.hindi.addItem("Hinglish - Hindi in English letters (Namaste doston)", HINDI_HINGLISH)
-        self.hindi.addItem("Hindi script + English words in English (नमस्ते video)", HINDI_MIXED)
-        self.hindi.addItem("Pure Hindi script (नमस्ते वीडियो)", HINDI_NATIVE)
+        self.hindi.addItem("Hinglish  (Namaste doston)", HINDI_HINGLISH)
+        self.hindi.addItem("Hindi + English words  (नमस्ते video)", HINDI_MIXED)
+        self.hindi.addItem("Pure Hindi  (नमस्ते वीडियो)", HINDI_NATIVE)
         self.hindi.setToolTip("How Hindi speech is written. Used when Language is Hindi or Auto-detect.")
         self.language.currentIndexChanged.connect(self._update_enabled)
-        self.vad = QCheckBox("Skip silence / music (voice activity detection)")
+        self.vad = QCheckBox("Skip silence (faster)")
         self.vad.setChecked(True)
+        self.recover = QCheckBox("Re-listen to parts with no subtitles  (recommended)")
+        self.recover.setChecked(True)
+        self.recover.setToolTip("After the first pass, any part of the video that has sound but no\n"
+                                "subtitles is listened to again more carefully, so nothing is skipped.")
+        self.hotwords = QLineEdit()
+        self.hotwords.setPlaceholderText("e.g.  Gemini, Joshi, Dubai, Pune, Peekzi")
+        self.hotwords.setToolTip("Names, brands and special words in this video, separated by commas.\n"
+                                 "The speech engine listens for these and spells them correctly.")
         f.addRow("Model:", self.model)
+        f.addRow("", self.model_hint)
         f.addRow("Language:", self.language)
         f.addRow("Hindi text style:", self.hindi)
         f.addRow("Output:", self.task)
         f.addRow("Device:", self.device)
+        f.addRow("Names && special words:", self.hotwords)
         f.addRow(self.vad)
+        f.addRow(self.recover)
         lay.addWidget(self.g_engine)
 
         # --- script
@@ -182,8 +201,13 @@ class GeneratePanel(QWidget):
         self.g_engine.setEnabled(not self.rb_even.isChecked())
         self.g_script.setVisible(not self.rb_auto.isChecked())
         self.task.setEnabled(self.rb_auto.isChecked())
-        self.hindi.setEnabled(self.language.currentData() in ("", "hi")
+        self.hindi.setEnabled(self.language.currentData() in ("", "hi", "ur")
                               and self.task.currentData() != "translate")
+        weak = self.model.currentData() in ("small", "base", "tiny") and \
+            self.language.currentData() in ("", "hi", "ur")
+        self.model_hint.setText("Small models often mishear Hindi (e.g. 'Gemini' → 'jamnayi'). "
+                                "Use Large v3 Turbo for good Hindi." if weak else "")
+        self.model_hint.setVisible(weak)
 
     def _load_script(self):
         path, _ = QFileDialog.getOpenFileName(self, "Load script", "",
@@ -220,7 +244,8 @@ class GeneratePanel(QWidget):
         return GenerateOptions(mode=mode, model=self.model.currentData(), language=self.language.currentData(),
                                task=self.task.currentData(), device=self.device.currentData(),
                                script=self.script.toPlainText(), lines_as_cues=self.lines_as_cues.isChecked(),
-                               vad=self.vad.isChecked(), hindi_style=self.hindi.currentData())
+                               vad=self.vad.isChecked(), hindi_style=self.hindi.currentData(),
+                               hotwords=self.hotwords.text().strip(), recover_gaps=self.recover.isChecked())
 
     def set_busy(self, busy: bool):
         self.btn_go.setEnabled(not busy)
@@ -278,6 +303,7 @@ class ColorButton(QPushButton):
 
 class StylePanel(QWidget):
     styleChanged = Signal()
+    templatePicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -457,6 +483,7 @@ class StylePanel(QWidget):
             st.name = name
             self.set_style(st)
             self._changed()
+            self.templatePicked.emit()
 
     def _save_preset(self):
         name, ok = QInputDialog.getText(self, "Save style preset", "Preset name:")

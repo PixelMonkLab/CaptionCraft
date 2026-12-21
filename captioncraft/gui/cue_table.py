@@ -62,8 +62,7 @@ class CueTable(QTableWidget):
         self.setAlternatingRowColors(True)
         self.setWordWrap(True)
         self.setItemDelegate(_TextDelegate(self))
-        self.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed |
-                             QAbstractItemView.AnyKeyPressed)
+        self.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         self.itemChanged.connect(self._on_item_changed)
         self.cellDoubleClicked.connect(lambda r, c: self.cueActivated.emit(r) if c in (COL_N, COL_DUR, COL_CPS) else None)
         self.setToolTip("Double-click Start/End/Text to edit. Double-click # to jump the video there.")

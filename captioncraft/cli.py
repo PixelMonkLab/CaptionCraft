@@ -48,7 +48,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", help="output folder (default: next to each video)")
     styles = {**builtin_styles(), **load_user_styles()}
     ap.add_argument("--style", default="★ CaptionCraft Standard", help="style preset: " + " | ".join(styles))
-    ap.add_argument("--split", default="★ CaptionCraft Standard (1 line, natural phrases)",
+    ap.add_argument("--split", default="★ CaptionCraft Standard",
                     help="split preset: " + " | ".join(segment_presets()))
     ap.add_argument("--max-chars", type=int, help="override max characters per line")
     ap.add_argument("--max-lines", type=int, help="override max lines")
