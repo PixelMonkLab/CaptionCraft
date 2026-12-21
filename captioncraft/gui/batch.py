@@ -267,7 +267,8 @@ class BatchDialog(QDialog):
 
     # ------------------------------------------------------------ rows
     def add_files(self, paths: List[str]):
-        vids = [p for p in paths if Path(p).suffix.lower() in VIDEO_EXT]
+        vids = [p for p in paths if Path(p).suffix.lower() in VIDEO_EXT
+                and not Path(p).stem.endswith("_subtitled")]      # skip videos we made ourselves
         scripts = [p for p in paths if Path(p).suffix.lower() in SCRIPT_EXT]
         have = {j.video for j in self.jobs}
         for vpath in vids:
