@@ -37,7 +37,11 @@ jobs:
           python-version: "3.12"
       - name: Linux libraries for Qt
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libegl1 libxkbcommon-x11-0
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-cursor0 libegl1 libxkbcommon-x11-0 libxcb-keysyms1 libxcb-icccm4 \
+            libxcb-shape0 libxcb-image0 libxcb-render-util0 libxcb-xinerama0 libxcb-randr0 libva2 libva-drm2 \
+            libva-x11-2 libpulse0 libvdpau1 libdrm2 libgl1
       - name: Install
         run: |
           python -m pip install --upgrade pip
@@ -58,16 +62,21 @@ jobs:
           QT_QPA_PLATFORM=offscreen $APP & PID=$!; sleep 15; kill -0 $PID && echo "GUI is running" && kill $PID
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
         run: |
-          APP=dist/CaptionCraft/CaptionCraft.exe
-          $APP --cli --help > help.txt 2>&1 || true
-          echo "नमस्ते दोस्तों, आज हम video से subtitles बनाएंगे।" > s.txt
-          "$(python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')" -y -f lavfi -i testsrc2=s=640x360:d=4 -f lavfi -i sine=d=4 -shortest -c:v libx264 -pix_fmt yuv420p t.mp4
-          $APP --cli t.mp4 --script s.txt --even --formats srt --out out || true
-          sleep 5
-          test -s out/t.srt && cat out/t.srt
-          QT_QPA_PLATFORM=offscreen $APP & PID=$!; sleep 15; kill -0 $PID && echo "GUI is running"; kill $PID || true
+          $app = Resolve-Path "dist\CaptionCraft\CaptionCraft.exe"
+          "नमस्ते दोस्तों, आज हम video से subtitles बनाएंगे।" | Out-File -Encoding utf8 s.txt
+          $ff = python -c "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"
+          & $ff -y -loglevel error -f lavfi -i testsrc2=s=640x360:d=4 -f lavfi -i sine=d=4 -shortest -c:v libx264 -pix_fmt yuv420p t.mp4
+          $p = Start-Process -FilePath $app -ArgumentList "--cli","t.mp4","--script","s.txt","--even","--formats","srt","--out","out" -PassThru -Wait
+          if (!(Test-Path out\t.srt)) { throw "CLI did not write subtitles (exit $($p.ExitCode))" }
+          Get-Content -Encoding utf8 out\t.srt
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $g = Start-Process -FilePath $app -PassThru
+          Start-Sleep -Seconds 20
+          if ($g.HasExited) { throw "GUI closed by itself (exit $($g.ExitCode))" }
+          "GUI is running"
+          Stop-Process -Id $g.Id -Force
       - name: Smoke test (Linux)
         if: runner.os == 'Linux'
         run: |
