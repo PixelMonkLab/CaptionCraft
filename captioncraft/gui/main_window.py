@@ -1,0 +1,893 @@
+"""CaptionCraft main window."""
+from __future__ import annotations
+
+import copy
+import os
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+                               QMainWindow, QMessageBox, QPushButton, QSlider, QSplitter,
+                               QStatusBar, QTabWidget, QVBoxLayout, QWidget, QPlainTextEdit,
+                               QLineEdit, QAbstractSpinBox)
+
+from .. import APP_NAME, __version__
+from .. import formats
+from ..media import probe
+from ..models import Cue, Project, Word, cue_at
+from ..segmenter import fix_timing, segment_words, resegment_cue_texts
+from .cue_table import CueTable
+from .panels import ExportPanel, GeneratePanel, StylePanel
+from .video_canvas import Timeline, VideoCanvas
+from .workers import BurnWorker, GenerateWorker, WaveformWorker
+
+VIDEO_FILTER = "Media (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.wmv *.flv *.mts *.m2ts *.ts *.mp3 *.wav *.m4a *.aac *.flac *.ogg);;All files (*)"
+SUB_FILTER = "Subtitles (*.srt *.vtt *.ass *.ssa *.sbv *.json);;All files (*)"
+PROJECT_FILTER = "CaptionCraft project (*.captioncraft)"
+
+
+def fmt_time(t: float) -> str:
+    t = max(0.0, t)
+    m, s = divmod(t, 60)
+    h, m = divmod(int(m), 60)
+    return f"{h:d}:{m:02d}:{s:05.2f}" if h else f"{m:02d}:{s:05.2f}"
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"{APP_NAME} - Subtitle Studio")
+        self.resize(1440, 900)
+        self.settings = QSettings("CaptionCraft", "CaptionCraft")
+        self.project = Project()
+        self.project_path: str | None = None
+        self.dirty = False
+        self.undo_stack: list = []
+        self.redo_stack: list = []
+        self.gen_worker = None
+        self.burn_worker = None
+        self.wave_worker = None
+
+        # ---------- media
+        self.player = QMediaPlayer(self)
+        self.audio = QAudioOutput(self)
+        self.player.setAudioOutput(self.audio)
+        self.sink = QVideoSink(self)
+        self.player.setVideoSink(self.sink)
+
+        # ---------- widgets
+        self.canvas = VideoCanvas()
+        self.sink.videoFrameChanged.connect(self.canvas.on_frame)
+        self.timeline = Timeline()
+        self.table = CueTable()
+        self.gen_panel = GeneratePanel()
+        self.style_panel = StylePanel()
+        self.export_panel = ExportPanel()
+        self.canvas.style = self.style_panel.style()
+        self.project.style = self.style_panel.style()
+
+        # transport
+        self.btn_play = QPushButton("▶  Play")
+        self.btn_play.setFixedWidth(90)
+        self.btn_back = QPushButton("⏪ 5s")
+        self.btn_fwd = QPushButton("5s ⏩")
+        self.btn_prev = QPushButton("⏮ Prev")
+        self.btn_next = QPushButton("Next ⏭")
+        self.time_lbl = QLabel("00:00.00 / 00:00.00")
+        self.time_lbl.setStyleSheet("font-family: Consolas, Menlo, monospace; font-size: 13px;")
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setRange(0, 0)
+        self.vol = QSlider(Qt.Horizontal)
+        self.vol.setRange(0, 100)
+        self.vol.setValue(80)
+        self.vol.setFixedWidth(90)
+        self.speed = QComboBox()
+        for r in ("0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x"):
+            self.speed.addItem(r, float(r[:-1]))
+        self.speed.setCurrentText("1x")
+        trans = QHBoxLayout()
+        for w in (self.btn_play, self.btn_back, self.btn_fwd, self.btn_prev, self.btn_next):
+            trans.addWidget(w)
+        trans.addWidget(self.time_lbl)
+        trans.addWidget(self.slider, 1)
+        trans.addWidget(QLabel("Vol"))
+        trans.addWidget(self.vol)
+        trans.addWidget(self.speed)
+
+        # cue edit toolbar
+        edit_bar = QHBoxLayout()
+        self.edit_buttons = {}
+        for key, label, tip in [
+            ("add", "+ Add", "Add a subtitle at the playhead (Ctrl+N)"),
+            ("del", "Delete", "Delete selected subtitles (Del)"),
+            ("split", "Split", "Split the subtitle under the playhead at the playhead (Ctrl+K)"),
+            ("merge", "Merge", "Merge selected subtitles (Ctrl+M)"),
+            ("setstart", "Start = playhead", "Set start of current/selected subtitle to playhead (Ctrl+[)"),
+            ("setend", "End = playhead", "Set end of current/selected subtitle to playhead (Ctrl+])"),
+            ("shift", "Shift all...", "Move all (or selected) subtitles earlier/later"),
+            ("find", "Find && replace...", "Replace text in all subtitles"),
+        ]:
+            b = QPushButton(label)
+            b.setToolTip(tip)
+            self.edit_buttons[key] = b
+            edit_bar.addWidget(b)
+        edit_bar.addStretch()
+        self.count_lbl = QLabel("0 subtitles")
+        self.count_lbl.setStyleSheet("color:#9a9cab")
+        edit_bar.addWidget(self.count_lbl)
+
+        left = QSplitter(Qt.Vertical)
+        top = QWidget()
+        tl = QVBoxLayout(top)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.addWidget(self.canvas, 1)
+        tl.addLayout(trans)
+        tl.addWidget(self.timeline)
+        bottom = QWidget()
+        bl = QVBoxLayout(bottom)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.addLayout(edit_bar)
+        bl.addWidget(self.table)
+        left.addWidget(top)
+        left.addWidget(bottom)
+        left.setSizes([560, 300])
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.gen_panel, "1  Generate")
+        self.tabs.addTab(self.style_panel, "2  Style")
+        self.tabs.addTab(self.export_panel, "3  Export")
+        self.tabs.setMinimumWidth(400)
+
+        main = QSplitter(Qt.Horizontal)
+        main.addWidget(left)
+        main.addWidget(self.tabs)
+        main.setSizes([1000, 440])
+        main.setStretchFactor(0, 1)
+        self.setCentralWidget(main)
+        self.setStatusBar(QStatusBar())
+
+        self._build_menu()
+        self._connect()
+        self._restore_settings()
+
+        self.tick = QTimer(self)
+        self.tick.setInterval(33)
+        self.tick.timeout.connect(self._on_tick)
+        self.tick.start()
+
+    # ================================================================ menu
+    def _build_menu(self):
+        mb = self.menuBar()
+        m = mb.addMenu("&File")
+        self._act(m, "Open video / audio...", self.open_video_dialog, QKeySequence.Open)
+        self._act(m, "Import subtitle file...", self.import_subs_dialog, "Ctrl+I")
+        m.addSeparator()
+        self._act(m, "Open project...", self.open_project_dialog, "Ctrl+Shift+O")
+        self._act(m, "Save project", self.save_project, QKeySequence.Save)
+        self._act(m, "Save project as...", lambda: self.save_project(True), QKeySequence.SaveAs)
+        m.addSeparator()
+        self._act(m, "Export subtitles", self.export_files, "Ctrl+E")
+        self._act(m, "Quick export as...", self.quick_export, "Ctrl+Shift+E")
+        m.addSeparator()
+        self._act(m, "Quit", self.close, QKeySequence.Quit)
+
+        m = mb.addMenu("&Edit")
+        self.act_undo = self._act(m, "Undo", self.undo, QKeySequence.Undo)
+        self.act_redo = self._act(m, "Redo", self.redo, QKeySequence.Redo)
+        m.addSeparator()
+        self._act(m, "Add subtitle at playhead", self.add_cue, "Ctrl+N")
+        self._act(m, "Delete selected", self.delete_cues, QKeySequence.Delete)
+        self._act(m, "Split at playhead", self.split_cue, "Ctrl+K")
+        self._act(m, "Merge selected", self.merge_cues, "Ctrl+M")
+        self._act(m, "Set start to playhead", lambda: self.set_edge("start"), "Ctrl+[")
+        self._act(m, "Set end to playhead", lambda: self.set_edge("end"), "Ctrl+]")
+        self._act(m, "Shift timings...", self.shift_dialog)
+        self._act(m, "Find && replace...", self.find_replace)
+        m.addSeparator()
+        self._act(m, "Re-wrap lines with current split settings", self.rewrap)
+        self._act(m, "Fix overlaps && gaps", self.fix_overlaps)
+        self._act(m, "Clear all subtitles", self.clear_all)
+
+        m = mb.addMenu("&Playback")
+        self._act(m, "Play / Pause", self.toggle_play, "Ctrl+P")
+        self._act(m, "Back 5 s", lambda: self.seek_rel(-5), "Ctrl+Left")
+        self._act(m, "Forward 5 s", lambda: self.seek_rel(5), "Ctrl+Right")
+        self._act(m, "Previous subtitle", self.prev_cue, "Ctrl+Up")
+        self._act(m, "Next subtitle", self.next_cue, "Ctrl+Down")
+
+        m = mb.addMenu("&Help")
+        self._act(m, "Keyboard shortcuts", self.show_shortcuts)
+        self._act(m, "Open models folder", self.open_models_folder)
+        self._act(m, "About", self.about)
+
+    def _act(self, menu, text, fn, shortcut=None):
+        a = QAction(text, self)
+        if shortcut:
+            a.setShortcut(QKeySequence(shortcut))
+        a.triggered.connect(fn)
+        menu.addAction(a)
+        return a
+
+    def _connect(self):
+        self.btn_play.clicked.connect(self.toggle_play)
+        self.btn_back.clicked.connect(lambda: self.seek_rel(-5))
+        self.btn_fwd.clicked.connect(lambda: self.seek_rel(5))
+        self.btn_prev.clicked.connect(self.prev_cue)
+        self.btn_next.clicked.connect(self.next_cue)
+        self.slider.sliderMoved.connect(lambda v: self.player.setPosition(v))
+        self.vol.valueChanged.connect(lambda v: self.audio.setVolume(v / 100))
+        self.audio.setVolume(0.8)
+        self.speed.currentIndexChanged.connect(lambda _: self.player.setPlaybackRate(self.speed.currentData()))
+        self.player.durationChanged.connect(self._on_duration)
+        self.player.playbackStateChanged.connect(self._on_state)
+        self.player.errorOccurred.connect(lambda e, s: self.statusBar().showMessage(f"Playback error: {s}", 8000))
+
+        self.canvas.filesDropped.connect(self._on_drop)
+        self.canvas.styleDragged.connect(self._on_style_dragged)
+        self.timeline.seekRequested.connect(lambda t: self.player.setPosition(int(t * 1000)))
+        self.timeline.aboutToEdit.connect(self.push_undo)
+        self.timeline.cueTimingEdited.connect(self._on_cue_timing_edited)
+        self.timeline.cueClicked.connect(lambda i: self.table.selectRow(i))
+        self.table.cueActivated.connect(lambda r: self.seek_to(self.project.cues[r].start + 0.01))
+        self.table.aboutToEdit.connect(self.push_undo)
+        self.table.cueEdited.connect(lambda r: self._after_edit(refresh_table=False))
+        self.table.itemSelectionChanged.connect(self._on_table_select)
+
+        self.gen_panel.generateRequested.connect(self.generate)
+        self.gen_panel.cancelRequested.connect(lambda: self.gen_worker and self.gen_worker.cancel())
+        self.gen_panel.resegmentRequested.connect(self.resegment)
+        self.style_panel.styleChanged.connect(self._on_style_changed)
+        self.export_panel.exportRequested.connect(self.export_files)
+        self.export_panel.burnRequested.connect(self.burn)
+        self.export_panel.burnCancel.connect(lambda: self.burn_worker and self.burn_worker.cancel())
+
+        b = self.edit_buttons
+        b["add"].clicked.connect(self.add_cue)
+        b["del"].clicked.connect(self.delete_cues)
+        b["split"].clicked.connect(self.split_cue)
+        b["merge"].clicked.connect(self.merge_cues)
+        b["setstart"].clicked.connect(lambda: self.set_edge("start"))
+        b["setend"].clicked.connect(lambda: self.set_edge("end"))
+        b["shift"].clicked.connect(self.shift_dialog)
+        b["find"].clicked.connect(self.find_replace)
+
+    # ================================================================ settings
+    def _restore_settings(self):
+        s = self.settings
+        g = self.gen_panel
+        i = g.model.findData(s.value("model", "small"))
+        if i >= 0:
+            g.model.setCurrentIndex(i)
+        i = g.language.findData(s.value("language", ""))
+        if i >= 0:
+            g.language.setCurrentIndex(i)
+        geo = s.value("geometry")
+        if geo is not None:
+            self.restoreGeometry(geo)
+
+    def _save_settings(self):
+        s = self.settings
+        s.setValue("model", self.gen_panel.model.currentData())
+        s.setValue("language", self.gen_panel.language.currentData())
+        s.setValue("geometry", self.saveGeometry())
+
+    # ================================================================ keyboard
+    def keyPressEvent(self, e):
+        fw = self.focusWidget()
+        typing = isinstance(fw, (QPlainTextEdit, QLineEdit, QAbstractSpinBox))
+        if e.key() == Qt.Key_Space and not typing and self.table.state() != self.table.State.EditingState:
+            self.toggle_play()
+            return
+        if not typing and e.key() == Qt.Key_Left:
+            self.seek_rel(-1)
+            return
+        if not typing and e.key() == Qt.Key_Right:
+            self.seek_rel(1)
+            return
+        super().keyPressEvent(e)
+
+    # ================================================================ media
+    def _on_drop(self, files):
+        f = files[0]
+        ext = Path(f).suffix.lower()
+        if ext in (".srt", ".vtt", ".ass", ".ssa", ".sbv", ".json"):
+            self.import_subs(f)
+        elif ext == ".captioncraft":
+            self.load_project(f)
+        elif ext in (".txt", ".docx", ".md"):
+            from .panels import read_script_file
+            self.gen_panel.script.setPlainText(read_script_file(f))
+            self.gen_panel.rb_align.setChecked(True)
+            self.tabs.setCurrentIndex(0)
+        else:
+            self.load_video(f)
+
+    def open_video_dialog(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Open video", self.settings.value("last_dir", ""), VIDEO_FILTER)
+        if f:
+            self.load_video(f)
+
+    def load_video(self, path: str, keep_cues=False):
+        if not Path(path).exists():
+            QMessageBox.warning(self, "Open video", f"File not found:\n{path}")
+            return
+        self.settings.setValue("last_dir", str(Path(path).parent))
+        try:
+            info = probe(path)
+        except Exception as e:
+            QMessageBox.warning(self, "Open video", f"Could not read file:\n{e}")
+            return
+        self.project.video_path = path
+        self.project.video_width, self.project.video_height = info.width, info.height
+        self.project.duration = info.duration
+        self.canvas.clear_video()
+        self.canvas.set_video_size(info.width, info.height)
+        self.player.setSource(QUrl.fromLocalFile(path))
+        self.player.pause()      # shows first frame
+        if not keep_cues:
+            self.project.cues = []
+            self.project.words = []
+            self._after_edit(mark_dirty=False)
+        self.timeline.peaks = []
+        self.timeline.set_data(self.project.cues, info.duration)
+        if not self.export_panel.basename.text():
+            self.export_panel.basename.setPlaceholderText(Path(path).stem)
+        self.wave_worker = WaveformWorker(path, self)
+        self.wave_worker.done.connect(self._on_wave)
+        self.wave_worker.start()
+        self.setWindowTitle(f"{APP_NAME} - {Path(path).name}")
+        self.gen_panel.status.setText(
+            f"Loaded {Path(path).name}  •  {info.width}x{info.height}  •  {fmt_time(info.duration)}"
+            + ("" if info.has_audio else "  •  NO AUDIO TRACK"))
+        self.statusBar().showMessage("Video loaded. Go to Generate and click 'Generate subtitles'.", 6000)
+
+    def _on_wave(self, peaks):
+        self.timeline.peaks = peaks
+        self.timeline.update()
+
+    def _on_duration(self, ms):
+        self.slider.setRange(0, ms)
+        if ms > 0 and self.project.duration <= 0:
+            self.project.duration = ms / 1000
+            self.timeline.set_data(self.project.cues, self.project.duration)
+
+    def _on_state(self, st):
+        self.btn_play.setText("⏸  Pause" if st == QMediaPlayer.PlaybackState.PlayingState else "▶  Play")
+
+    def toggle_play(self):
+        if not self.project.video_path:
+            return
+        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self.player.pause()
+        else:
+            self.player.play()
+
+    def now(self) -> float:
+        return self.player.position() / 1000.0
+
+    def seek_to(self, t):
+        self.player.setPosition(int(max(0.0, t) * 1000))
+        self._on_tick(force=True)
+
+    def seek_rel(self, d):
+        self.seek_to(self.now() + d)
+
+    def prev_cue(self):
+        t = self.now() - 0.05
+        prev = [c for c in self.project.cues if c.start < t]
+        if prev:
+            self.seek_to(prev[-1].start + 0.01)
+
+    def next_cue(self):
+        t = self.now() + 0.05
+        nxt = [c for c in self.project.cues if c.start > t]
+        if nxt:
+            self.seek_to(nxt[0].start + 0.01)
+
+    def _on_tick(self, force=False):
+        t = self.now()
+        if not force and abs(t - self.canvas.time) < 0.001:
+            return
+        self.canvas.set_time(t)
+        self.timeline.set_time(t)
+        if not self.slider.isSliderDown():
+            self.slider.setValue(int(t * 1000))
+        self.time_lbl.setText(f"{fmt_time(t)} / {fmt_time(self.project.duration)}")
+        idx = cue_at(self.project.cues, t)
+        if idx is not None and self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self.table.highlight(idx)
+
+    # ================================================================ generate
+    def generate(self):
+        if not self.project.video_path:
+            QMessageBox.information(self, "Generate", "Open a video first (File > Open, or drag it onto the preview).")
+            return
+        if self.gen_worker and self.gen_worker.isRunning():
+            return
+        opts = self.gen_panel.options()
+        if self.project.cues and QMessageBox.question(
+                self, "Generate", "Replace the current subtitles?") != QMessageBox.Yes:
+            return
+        seg = self.gen_panel.segment()
+        self.project.segment = seg
+        self.project.script_text = opts.script
+        self.gen_panel.set_busy(True)
+        self.gen_panel.status.setText("Starting...")
+        self.gen_worker = GenerateWorker(self.project.video_path, opts, seg, self)
+        self.gen_worker.progress.connect(self._on_gen_progress)
+        self.gen_worker.done.connect(self._on_gen_done)
+        self.gen_worker.failed.connect(self._on_gen_failed)
+        self.gen_worker.start()
+
+    def _on_gen_progress(self, p, s):
+        if p > 0:
+            self.gen_panel.progress.setRange(0, 1000)
+            self.gen_panel.progress.setValue(int(p * 1000))
+        self.gen_panel.status.setText(s)
+
+    def _on_gen_done(self, res):
+        self.gen_panel.set_busy(False)
+        self.gen_panel.progress.setRange(0, 1000)
+        self.gen_panel.progress.setValue(1000)
+        self.push_undo()
+        self.project.cues = res.cues
+        self.project.words = res.words
+        self.project.language = res.language or self.project.language
+        self._after_edit()
+        lang = f" • language: {res.language}" if res.language else ""
+        self.gen_panel.status.setText(f"Done: {len(res.cues)} subtitles{lang}. Review them below, then Style and Export.")
+        self.statusBar().showMessage("Subtitles generated.", 5000)
+
+    def _on_gen_failed(self, msg):
+        self.gen_panel.set_busy(False)
+        self.gen_panel.progress.setRange(0, 1000)
+        self.gen_panel.progress.setValue(0)
+        self.gen_panel.status.setText(msg.splitlines()[0] if msg else "Failed")
+        if msg != "Cancelled.":
+            QMessageBox.warning(self, "Generate", msg)
+
+    def resegment(self):
+        seg = self.gen_panel.segment()
+        self.project.segment = seg
+        if not self.project.words:
+            if not self.project.cues:
+                return
+            # imported subtitles have no word timing: only re-wrap lines
+            self.push_undo()
+            resegment_cue_texts(self.project.cues, seg)
+            self._after_edit()
+            self.statusBar().showMessage("No word timings stored - re-wrapped lines only.", 6000)
+            return
+        self.push_undo()
+        self.project.cues = segment_words([copy.copy(w) for w in self.project.words], seg)
+        self._after_edit()
+        self.statusBar().showMessage(f"Re-split into {len(self.project.cues)} subtitles.", 5000)
+
+    # ================================================================ editing
+    def push_undo(self):
+        self.undo_stack.append(copy.deepcopy(self.project.cues))
+        self.undo_stack = self.undo_stack[-100:]
+        self.redo_stack.clear()
+
+    def undo(self):
+        if self.undo_stack:
+            self.redo_stack.append(copy.deepcopy(self.project.cues))
+            self.project.cues = self.undo_stack.pop()
+            self._after_edit()
+
+    def redo(self):
+        if self.redo_stack:
+            self.undo_stack.append(copy.deepcopy(self.project.cues))
+            self.project.cues = self.redo_stack.pop()
+            self._after_edit()
+
+    def _after_edit(self, refresh_table=True, mark_dirty=True):
+        cues = self.project.cues
+        cues.sort(key=lambda c: c.start)
+        self.canvas.cues = cues
+        self.timeline.set_data(cues, self.project.duration)
+        if refresh_table:
+            self.table.set_cues(cues)
+        else:
+            self.table.cues = cues
+        self.count_lbl.setText(f"{len(cues)} subtitles")
+        self.canvas.update()
+        if mark_dirty:
+            self.dirty = True
+
+    def _on_cue_timing_edited(self, i):
+        self.table.refresh_row(i)
+        self.canvas.update()
+        self.dirty = True
+
+    def _on_table_select(self):
+        rows = self.table.selected_rows()
+        self.timeline.selected = rows[0] if rows else -1
+        self.timeline.update()
+
+    def _target_index(self):
+        idx = cue_at(self.project.cues, self.now())
+        if idx is not None:
+            return idx
+        rows = self.table.selected_rows()
+        return rows[0] if rows else None
+
+    def add_cue(self):
+        t = self.now()
+        cues = self.project.cues
+        nxt = min((c.start for c in cues if c.start > t), default=t + 2.0)
+        end = min(t + 2.0, nxt - 0.05) if nxt > t + 0.3 else t + 2.0
+        self.push_undo()
+        cues.append(Cue(t, end, "New subtitle"))
+        self._after_edit()
+        i = next(k for k, c in enumerate(self.project.cues) if c.start == t and c.text == "New subtitle")
+        self.table.selectRow(i)
+        self.table.editItem(self.table.item(i, 5))
+
+    def delete_cues(self):
+        rows = self.table.selected_rows()
+        if not rows:
+            return
+        self.push_undo()
+        for r in reversed(rows):
+            del self.project.cues[r]
+        self._after_edit()
+
+    def split_cue(self):
+        t = self.now()
+        idx = cue_at(self.project.cues, t)
+        if idx is None:
+            self.statusBar().showMessage("Put the playhead inside a subtitle to split it.", 4000)
+            return
+        c = self.project.cues[idx]
+        self.push_undo()
+        if c.words_match_text() and len(c.words) > 1:
+            before = [w for w in c.words if w.start < t] or c.words[:1]
+            if len(before) == len(c.words):
+                before = c.words[:-1]
+            after = c.words[len(before):]
+            from ..segmenter import wrap_lines
+            s = self.project.segment
+            a = Cue(c.start, t, wrap_lines(before, s.max_chars_per_line, s.max_lines), before)
+            after = [copy.copy(w) for w in after]
+            after[0].text = after[0].text.lstrip()
+            b = Cue(t, c.end, wrap_lines(after, s.max_chars_per_line, s.max_lines), after)
+        else:
+            toks = c.plain.split(" ")
+            frac = (t - c.start) / c.duration if c.duration else 0.5
+            k = max(1, min(len(toks) - 1, round(len(toks) * frac))) if len(toks) > 1 else 1
+            a = Cue(c.start, t, " ".join(toks[:k]))
+            b = Cue(t, c.end, " ".join(toks[k:]) or "...")
+        self.project.cues[idx:idx + 1] = [a, b]
+        self._after_edit()
+
+    def merge_cues(self):
+        rows = self.table.selected_rows()
+        if len(rows) == 1 and rows[0] + 1 < len(self.project.cues):
+            rows = [rows[0], rows[0] + 1]
+        if len(rows) < 2:
+            self.statusBar().showMessage("Select two or more subtitles to merge.", 4000)
+            return
+        self.push_undo()
+        sel = [self.project.cues[r] for r in rows]
+        words = [w for c in sel for w in c.words] if all(c.words_match_text() for c in sel) else []
+        merged = Cue(sel[0].start, sel[-1].end, " ".join(c.plain for c in sel), words)
+        if words:
+            from ..segmenter import wrap_lines
+            s = self.project.segment
+            merged.text = wrap_lines(words, s.max_chars_per_line, s.max_lines)
+        for r in reversed(rows):
+            del self.project.cues[r]
+        self.project.cues.append(merged)
+        self._after_edit()
+
+    def set_edge(self, which):
+        rows = self.table.selected_rows()
+        idx = rows[0] if rows else self._target_index()
+        if idx is None:
+            return
+        self.push_undo()
+        c = self.project.cues[idx]
+        t = self.now()
+        if which == "start":
+            c.start = min(t, c.end - 0.05)
+        else:
+            c.end = max(t, c.start + 0.05)
+        self._after_edit()
+        self.table.selectRow(idx)
+
+    def shift_dialog(self):
+        if not self.project.cues:
+            return
+        rows = self.table.selected_rows()
+        scope = "selected" if len(rows) > 1 else "all"
+        ms, ok = QInputDialog.getInt(
+            self, "Shift timings",
+            f"Shift {scope} subtitles by milliseconds\n(negative = earlier, positive = later):",
+            0, -3600000, 3600000, 100)
+        if not ok or ms == 0:
+            return
+        self.push_undo()
+        d = ms / 1000
+        targets = [self.project.cues[r] for r in rows] if scope == "selected" else self.project.cues
+        for c in targets:
+            c.start = max(0.0, c.start + d)
+            c.end = max(c.start + 0.05, c.end + d)
+            for w in c.words:
+                w.start, w.end = max(0.0, w.start + d), max(0.0, w.end + d)
+        if scope == "all":
+            for w in self.project.words:
+                w.start, w.end = max(0.0, w.start + d), max(0.0, w.end + d)
+        self._after_edit()
+
+    def find_replace(self):
+        if not self.project.cues:
+            return
+        find, ok = QInputDialog.getText(self, "Find & replace", "Find:")
+        if not ok or not find:
+            return
+        rep, ok = QInputDialog.getText(self, "Find & replace", f"Replace '{find}' with:")
+        if not ok:
+            return
+        self.push_undo()
+        n = 0
+        for c in self.project.cues:
+            if find in c.text:
+                n += c.text.count(find)
+                c.text = c.text.replace(find, rep)
+                if c.words:
+                    for w in c.words:
+                        w.text = w.text.replace(find, rep)
+                    if not c.words_match_text():
+                        c.words = []
+        for w in self.project.words:
+            w.text = w.text.replace(find, rep)
+        self._after_edit()
+        self.statusBar().showMessage(f"Replaced {n} occurrence(s).", 5000)
+
+    def rewrap(self):
+        if self.project.cues:
+            self.push_undo()
+            resegment_cue_texts(self.project.cues, self.gen_panel.segment())
+            self._after_edit()
+
+    def fix_overlaps(self):
+        if self.project.cues:
+            self.push_undo()
+            s = self.gen_panel.segment()
+            s.extend_to_fill = 0
+            fix_timing(self.project.cues, s)
+            self._after_edit()
+
+    def clear_all(self):
+        if self.project.cues and QMessageBox.question(self, "Clear", "Delete all subtitles?") == QMessageBox.Yes:
+            self.push_undo()
+            self.project.cues = []
+            self._after_edit()
+
+    # ================================================================ style
+    def _on_style_changed(self):
+        self.project.style = self.style_panel.style()
+        self.canvas.style = self.project.style
+        self.canvas.update()
+        self.dirty = True
+
+    def _on_style_dragged(self):
+        self.style_panel.refresh_from_style()
+        self.dirty = True
+
+    # ================================================================ import / export
+    def import_subs_dialog(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Import subtitles", self.settings.value("last_dir", ""), SUB_FILTER)
+        if f:
+            self.import_subs(f)
+
+    def import_subs(self, path):
+        try:
+            cues = formats.import_file(path)
+        except Exception as e:
+            QMessageBox.warning(self, "Import", f"Could not read subtitles:\n{e}")
+            return
+        self.push_undo()
+        self.project.cues = cues
+        self.project.words = [w for c in cues for w in c.words]
+        self._after_edit()
+        self.statusBar().showMessage(f"Imported {len(cues)} subtitles from {Path(path).name}", 5000)
+
+    def _export_base(self) -> Path:
+        ep = self.export_panel
+        folder = ep.folder.text().strip() or (str(Path(self.project.video_path).parent) if self.project.video_path
+                                               else str(Path.home()))
+        name = ep.basename.text().strip() or (Path(self.project.video_path).stem if self.project.video_path
+                                              else "subtitles")
+        return Path(folder) / name
+
+    def export_files(self):
+        if not self.project.cues:
+            QMessageBox.information(self, "Export", "There are no subtitles to export yet.")
+            return
+        fmts = self.export_panel.selected_formats()
+        if not fmts:
+            QMessageBox.information(self, "Export", "Tick at least one format in the Export tab.")
+            self.tabs.setCurrentIndex(2)
+            return
+        base = self._export_base()
+        base.parent.mkdir(parents=True, exist_ok=True)
+        written = []
+        try:
+            for f in fmts:
+                ext = formats.FORMATS[f][0]
+                out = base.with_name(base.name + ext)
+                formats.write(f, out, self.project.cues, self.project.style, self.project.video_width,
+                              self.project.video_height, self.export_panel.srt_styled.isChecked(),
+                              self.project.language or "en", self.export_panel.bom.isChecked())
+                written.append(out)
+        except Exception as e:
+            QMessageBox.warning(self, "Export", f"Export failed:\n{e}")
+            return
+        msg = "Saved:\n" + "\n".join(str(p) for p in written)
+        self.export_panel.status.setText(msg)
+        self.statusBar().showMessage(f"Exported {len(written)} file(s) to {base.parent}", 8000)
+        self._reveal(base.parent)
+
+    def quick_export(self):
+        if not self.project.cues:
+            return
+        filt = ";;".join(f"{k} (*{v[0]})" for k, v in formats.FORMATS.items())
+        path, chosen = QFileDialog.getSaveFileName(self, "Export subtitles", str(self._export_base()) + ".srt", filt)
+        if not path:
+            return
+        fmt = chosen.split(" (")[0] if chosen else "SRT"
+        formats.write(fmt, path, self.project.cues, self.project.style, self.project.video_width,
+                      self.project.video_height, self.export_panel.srt_styled.isChecked(),
+                      self.project.language or "en", self.export_panel.bom.isChecked())
+        self.statusBar().showMessage(f"Saved {path}", 6000)
+
+    def burn(self):
+        if not self.project.video_path or not self.project.cues:
+            QMessageBox.information(self, "Burn", "Open a video and create subtitles first.")
+            return
+        if self.burn_worker and self.burn_worker.isRunning():
+            return
+        default = str(self._export_base()) + "_subtitled.mp4"
+        out, _ = QFileDialog.getSaveFileName(self, "Save video with subtitles", default, "MP4 video (*.mp4)")
+        if not out:
+            return
+        if os.path.abspath(out) == os.path.abspath(self.project.video_path):
+            QMessageBox.warning(self, "Burn", "Choose a different file name than the original video.")
+            return
+        ass = formats.export_ass(self.project.cues, self.project.style, self.project.video_width,
+                                 self.project.video_height)
+        ep = self.export_panel
+        fonts = ep.fonts.text().strip() or None
+        ep.btn_burn.setEnabled(False)
+        ep.btn_burn_cancel.setEnabled(True)
+        ep.burn_progress.setValue(0)
+        ep.status.setText("Burning subtitles into video...")
+        self.burn_worker = BurnWorker(self.project.video_path, ass, out, ep.crf.value(),
+                                      ep.preset.currentText(), fonts, self.project.duration, self)
+        self.burn_worker.progress.connect(lambda p: ep.burn_progress.setValue(int(p * 1000)))
+        self.burn_worker.done.connect(self._burn_done)
+        self.burn_worker.failed.connect(self._burn_failed)
+        self.burn_worker.start()
+
+    def _burn_done(self, out):
+        ep = self.export_panel
+        ep.btn_burn.setEnabled(True)
+        ep.btn_burn_cancel.setEnabled(False)
+        ep.status.setText(f"Video saved:\n{out}")
+        self._reveal(Path(out).parent)
+
+    def _burn_failed(self, msg):
+        ep = self.export_panel
+        ep.btn_burn.setEnabled(True)
+        ep.btn_burn_cancel.setEnabled(False)
+        ep.status.setText(msg.splitlines()[0] if msg else "Failed")
+        if msg != "Cancelled.":
+            QMessageBox.warning(self, "Burn", msg)
+
+    def _reveal(self, folder: Path):
+        box = QMessageBox(self)
+        box.setWindowTitle("Done")
+        box.setText(f"Saved to:\n{folder}")
+        open_btn = box.addButton("Open folder", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Ok)
+        box.exec()
+        if box.clickedButton() == open_btn:
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    # ================================================================ project
+    def save_project(self, save_as=False):
+        if save_as or not self.project_path:
+            default = str(self._export_base()) + ".captioncraft"
+            path, _ = QFileDialog.getSaveFileName(self, "Save project", default, PROJECT_FILTER)
+            if not path:
+                return False
+            if not path.endswith(".captioncraft"):
+                path += ".captioncraft"
+            self.project_path = path
+        self.project.segment = self.gen_panel.segment()
+        self.project.script_text = self.gen_panel.script.toPlainText()
+        self.project.save(self.project_path)
+        self.dirty = False
+        self.statusBar().showMessage(f"Project saved: {self.project_path}", 5000)
+        return True
+
+    def open_project_dialog(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Open project", self.settings.value("last_dir", ""), PROJECT_FILTER)
+        if f:
+            self.load_project(f)
+
+    def load_project(self, path):
+        try:
+            p = Project.load(path)
+        except Exception as e:
+            QMessageBox.warning(self, "Open project", str(e))
+            return
+        self.project = p
+        self.project_path = path
+        self.style_panel.set_style(p.style)
+        self.canvas.style = p.style
+        self.gen_panel.set_segment(p.segment)
+        self.gen_panel.script.setPlainText(p.script_text)
+        if p.video_path and Path(p.video_path).exists():
+            self.load_video(p.video_path, keep_cues=True)
+        elif p.video_path:
+            QMessageBox.information(self, "Open project",
+                                    f"Video not found:\n{p.video_path}\nUse File > Open video to relink it.")
+        self.undo_stack.clear()
+        self._after_edit(mark_dirty=False)
+
+    # ================================================================ misc
+    def show_shortcuts(self):
+        QMessageBox.information(self, "Keyboard shortcuts", """
+Space ............. Play / pause (when not typing)
+Left / Right ...... Back / forward 1 second
+Ctrl+Left/Right ... Back / forward 5 seconds
+Ctrl+Up/Down ...... Previous / next subtitle
+Ctrl+N ............ Add subtitle at playhead
+Ctrl+K ............ Split subtitle at playhead
+Ctrl+M ............ Merge selected subtitles
+Ctrl+[ / Ctrl+] ... Set start / end to playhead
+Delete ............ Delete selected subtitles
+Ctrl+Z / Ctrl+Y ... Undo / redo
+Ctrl+E ............ Export
+Ctrl+S ............ Save project
+
+Timeline: click = seek, drag a block's edge = retime,
+Alt+drag a block = move it, Ctrl+wheel = zoom.
+Preview: drag the subtitle up/down to reposition it.""")
+
+    def open_models_folder(self):
+        from PySide6.QtGui import QDesktopServices
+        from ..paths import models_dir
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(models_dir())))
+
+    def about(self):
+        QMessageBox.about(self, f"About {APP_NAME}",
+                          f"<b>{APP_NAME} {__version__}</b><br>Native subtitle studio.<br><br>"
+                          "Speech recognition: faster-whisper (OpenAI Whisper, offline)<br>"
+                          "Video: FFmpeg + libass<br>UI: Qt (PySide6)")
+
+    def closeEvent(self, e):
+        if self.dirty and self.project.cues:
+            r = QMessageBox.question(self, "Unsaved changes", "Save the project before closing?",
+                                     QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+            if r == QMessageBox.Cancel:
+                e.ignore()
+                return
+            if r == QMessageBox.Save and not self.save_project():
+                e.ignore()
+                return
+        for w in (self.gen_worker, self.burn_worker):
+            if w and w.isRunning():
+                w.cancel()
+                w.wait(3000)
+        if self.wave_worker and self.wave_worker.isRunning():
+            self.wave_worker.wait(5000)
+        self._save_settings()
+        e.accept()
