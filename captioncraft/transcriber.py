@@ -55,6 +55,25 @@ def detect_device(pref: str = "auto"):
 _model_cache = {}
 
 
+def load_wav(path: str):
+    """Read our 16 kHz mono 16-bit WAV into float32 samples.
+
+    We pass samples (not a file path) to faster-whisper so it never calls PyAV,
+    whose newer versions break faster-whisper's audio loader
+    ("open() got an unexpected keyword argument 'metadata_errors'")."""
+    import wave
+    import numpy as np
+    with wave.open(path, "rb") as w:
+        if w.getsampwidth() != 2 or w.getframerate() != 16000:
+            raise ValueError("unexpected wav format")
+        data = w.readframes(w.getnframes())
+        ch = w.getnchannels()
+    audio = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
+    if ch > 1:
+        audio = audio.reshape(-1, ch).mean(axis=1)
+    return audio
+
+
 def load_model(name: str, device_pref: str = "auto", status: Callable[[str], None] = print):
     from faster_whisper import WhisperModel
     device, compute = detect_device(device_pref)
@@ -83,8 +102,12 @@ def transcribe(audio_path: str, model_name: str = "small", language: str = "",
                cancel: Callable[[], bool] = lambda: False) -> TranscribeResult:
     model = load_model(model_name, device, lambda s: progress(0.0, s))
     progress(0.0, "Analysing audio...")
+    try:
+        audio = load_wav(audio_path)
+    except Exception:
+        audio = audio_path            # fall back to faster-whisper's own decoder
     segments, info = model.transcribe(
-        audio_path, language=language or None, task=task, word_timestamps=True,
+        audio, language=language or None, task=task, word_timestamps=True,
         vad_filter=vad, vad_parameters={"min_silence_duration_ms": 400},
         beam_size=beam_size, initial_prompt=initial_prompt or None,
         condition_on_previous_text=False)

@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.0.0-beta.2
+- Fixed: "open() got an unexpected keyword argument 'metadata_errors'" when generating subtitles
+
 ## v1.0.0-beta.1
 First public **beta** of CaptionCraft. Things may still break: please report problems via *Help > Report a problem* or the GitHub Issues tab.
 
