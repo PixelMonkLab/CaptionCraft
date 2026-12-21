@@ -2,6 +2,8 @@
 
 ## v1.0.0-beta.3
 - New: **Hinglish** subtitles - Hindi speech written in English letters ("Namaste doston, aaj hum...")
+- New: **English words are detected** in Hindi speech and written in proper English (video, subscribe,
+  YouTube, iPhone...) - in both Hinglish and Hindi-script styles
 - New: Hindi script with English words kept in English ("नमस्ते दोस्तों, आज हम video से...")
 - New: your script can be in Hinglish, Hindi or English - it still matches Hindi speech
 - New: **vertical / horizontal video is detected automatically** - subtitle size, line length and

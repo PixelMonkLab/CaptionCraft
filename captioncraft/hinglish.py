@@ -55,7 +55,7 @@ COMMON = {
     "बस": "bas", "फिर": "phir", "अपना": "apna", "अपनी": "apni", "अपने": "apne", "वीडियो": "video",
     "चैनल": "channel", "सब्सक्राइब": "subscribe", "लाइक": "like", "शेयर": "share", "कमेंट": "comment",
     "मोबाइल": "mobile", "फोन": "phone", "फ़ोन": "phone", "ऐप": "app", "इंटरनेट": "internet",
-    "हां": "haan", "हाँ": "haan", "ना": "na", "न": "na", "मत": "mat", "बात": "baat", "लोग": "log",
+    "हां": "haan", "दोनों": "dono", "दोनो": "dono", "हाँ": "haan", "ना": "na", "न": "na", "मत": "mat", "बात": "baat", "लोग": "log",
     "लोगों": "logon", "समय": "samay", "साथ": "saath", "बाद": "baad", "पहले": "pehle", "यानी": "yaani",
     "होता": "hota", "होती": "hoti", "होते": "hote", "होगा": "hoga", "होगी": "hogi", "होंगे": "honge",
     "करना": "karna", "करते": "karte", "करती": "karti", "करता": "karta", "करें": "karein",
@@ -133,6 +133,16 @@ def translit_word(word: str) -> str:
     w = unicodedata.normalize("NFC", word)
     if w in COMMON:
         return COMMON[w]
+    from .english_words import english_for
+    en = english_for(w)
+    if en:
+        return en                      # English word spoken in Hindi speech -> real English spelling
+    return raw_translit(w)
+
+
+def raw_translit(word: str) -> str:
+    """Letter-by-letter Hinglish, without dictionary lookups."""
+    w = unicodedata.normalize("NFC", word)
     units = _units(w)
     _schwa_delete(units)
     out = []
@@ -188,13 +198,42 @@ def words_to_hinglish(words: List[Word]) -> List[Word]:
     for w in words:
         t = to_hinglish(w.text)
         core = t.strip()
-        if cap and core and core[0].isalpha() and core[0].islower():
+        if cap and core and core[0].isalpha() and core.islower():
             idx = t.index(core[0])
             t = t[:idx] + core[0].upper() + t[idx + 1:]
         if core:
             cap = core.endswith((".", "?", "!"))
         out.append(Word(t, w.start, w.end, w.prob))
     return out
+
+
+def _map_words(text: str, fn) -> str:
+    parts = re.split(r"(\s+)", text)
+    out = []
+    for p in parts:
+        if not p or p.isspace():
+            out.append(p)
+            continue
+        m = re.match(r"^([^\w\u0900-\u097F]*)(.*?)([^\w\u0900-\u097F]*)$", p)
+        lead, core, trail = m.groups() if m else ("", p, "")
+        out.append(lead + fn(core) + trail)
+    return "".join(out)
+
+
+def english_in_hindi(text: str) -> str:
+    """Hindi stays in Devanagari, English words become proper English (वीडियो -> video)."""
+    from .english_words import english_for
+
+    def fix(core):
+        if not has_devanagari(core):
+            return core
+        w = unicodedata.normalize("NFC", core)
+        return english_for(w) or core
+    return _map_words(text, fix)
+
+
+def words_english_in_hindi(words: List[Word]) -> List[Word]:
+    return [Word(english_in_hindi(w.text), w.start, w.end, w.prob) for w in words]
 
 
 def hinglish_text(text: str) -> str:
@@ -208,7 +247,11 @@ def hinglish_text(text: str) -> str:
 
 def phonetic_key(tok: str) -> str:
     """Loose spelling-independent key, used to match Hinglish/Hindi/English scripts."""
-    t = translit_word(tok) if has_devanagari(tok) else tok
+    if has_devanagari(tok):
+        w = unicodedata.normalize("NFC", tok)
+        t = COMMON.get(w) or raw_translit(w)
+    else:
+        t = tok
     t = unicodedata.normalize("NFKD", t.lower())
     t = "".join(c for c in t if c.isalnum())
     for a, b in (("aa", "a"), ("ee", "i"), ("oo", "u"), ("w", "v"), ("z", "j"), ("q", "k"),

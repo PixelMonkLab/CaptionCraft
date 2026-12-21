@@ -45,12 +45,15 @@ def generate(video: str, opts: GenerateOptions, seg: SegmentSettings,
              cancel: Callable[[], bool] = lambda: False) -> GenerateResult:
     info = probe(video)
     duration = info.duration
-    from .hinglish import MIXED_PROMPT, hinglish_text, words_to_hinglish
+    from .hinglish import (MIXED_PROMPT, english_in_hindi, hinglish_text, words_english_in_hindi,
+                           words_to_hinglish)
     hindi_style = opts.hindi_style if opts.language in ("", "hi") else HINDI_NATIVE
     language = "hi" if hindi_style != HINDI_NATIVE else opts.language
     script = opts.script
     if hindi_style == HINDI_HINGLISH and script.strip():
         script = hinglish_text(script)
+    elif hindi_style == HINDI_MIXED and script.strip():
+        script = english_in_hindi(script)
 
     if opts.mode == MODE_EVEN:
         if not opts.script.strip():
@@ -89,6 +92,8 @@ def generate(video: str, opts: GenerateOptions, seg: SegmentSettings,
         words = res.words
         if hindi_style == HINDI_HINGLISH and (res.language or language) == "hi":
             words = words_to_hinglish(words)
+        elif hindi_style == HINDI_MIXED and (res.language or language) == "hi":
+            words = words_english_in_hindi(words)
         cues = segment_words(words, seg)
     _clamp(cues, duration)
     progress(1.0, f"Done - {len(cues)} subtitles")
