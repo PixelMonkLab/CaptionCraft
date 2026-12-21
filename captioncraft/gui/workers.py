@@ -88,3 +88,29 @@ class WaveformWorker(QThread):
             self.done.emit([min(1.0, (v / top) ** 0.7) for v in peaks])
         except Exception:
             self.done.emit([])
+
+
+class UpdateCheckWorker(QThread):
+    result = Signal(bool, str, str)     # available, latest, error
+
+    def run(self):
+        from .. import updater
+        try:
+            avail, latest = updater.check()
+            self.result.emit(avail, latest, "")
+        except Exception as e:
+            self.result.emit(False, "", str(e))
+
+
+class UpdateApplyWorker(QThread):
+    status = Signal(str)
+    done = Signal()
+    failed = Signal(str)
+
+    def run(self):
+        from .. import updater
+        try:
+            updater.apply_update(self.status.emit)
+            self.done.emit()
+        except Exception as e:
+            self.failed.emit(str(e))

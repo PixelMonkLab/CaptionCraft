@@ -1,4 +1,15 @@
-# CaptionCraft: Subtitle Studio
+<p align="center"><img src="assets/icon.png" width="110"></p>
+<h1 align="center">CaptionCraft</h1>
+<p align="center">Turn any video into perfect subtitles - automatically, or from your own script.</p>
+
+<p align="center">
+  <a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-macOS-AppleSilicon.zip"><img src="https://img.shields.io/badge/Download%20for-macOS-000000?style=for-the-badge&logo=apple&logoColor=white" height="46"></a>
+  &nbsp;
+  <a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-Windows.zip"><img src="https://img.shields.io/badge/Download%20for-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" height="46"></a>
+</p>
+<p align="center"><a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest">All downloads & release notes</a></p>
+
+---
 
 A native desktop app (Windows, macOS, Linux) that turns any video into subtitle files.
 
@@ -13,6 +24,13 @@ A native desktop app (Windows, macOS, Linux) that turns any video into subtitle 
 ---
 
 ## 1. Install & run
+
+### Easiest: download the app
+Click a **Download** button at the top of this page.
+* **macOS:** unzip, drag **CaptionCraft.app** into Applications, then **right-click → Open** the first time (the app isn't signed by Apple).
+* **Windows:** unzip, then run **CaptionCraft.exe**. If SmartScreen appears: *More info → Run anyway*.
+
+### Or run from the source code (gets the in-app updates)
 
 You need **Python 3.10 or newer** (https://www.python.org/downloads/). On Windows, tick *"Add Python to PATH"* during install.
 
@@ -31,6 +49,14 @@ The first time you generate subtitles, the speech model you chose is downloaded 
 * macOS / Linux: `./build_mac_linux.sh`. The result goes to `dist/`.
 
 ---
+
+### Updating
+Click **⟳ Check for updates** at the top right of the app, or use *Help > Check for updates*. CaptionCraft also checks by itself every time it starts. When you run from source, the update installs itself in one click and the app restarts. The downloaded app opens the download page for the new version instead.
+
+### Publishing a new version (for maintainers)
+1. Raise `__version__` in `captioncraft/__init__.py` and add a section to `CHANGELOG.md`.
+2. Push to `main`. Copies run from source will see the update.
+3. Tag the release: `git tag v1.2.0 && git push origin v1.2.0`. GitHub Actions builds the Mac and Windows apps and attaches them to a new Release, so the Download buttons always point to the latest build.
 
 ## 2. How to use it
 

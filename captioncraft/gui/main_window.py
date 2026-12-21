@@ -22,7 +22,8 @@ from ..segmenter import fix_timing, segment_words, resegment_cue_texts
 from .cue_table import CueTable
 from .panels import ExportPanel, GeneratePanel, StylePanel
 from .video_canvas import Timeline, VideoCanvas
-from .workers import BurnWorker, GenerateWorker, WaveformWorker
+from .workers import (BurnWorker, GenerateWorker, UpdateApplyWorker, UpdateCheckWorker,
+                      WaveformWorker)
 
 VIDEO_FILTER = "Media (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.wmv *.flv *.mts *.m2ts *.ts *.mp3 *.wav *.m4a *.aac *.flac *.ogg);;All files (*)"
 SUB_FILTER = "Subtitles (*.srt *.vtt *.ass *.ssa *.sbv *.json);;All files (*)"
@@ -153,6 +154,15 @@ class MainWindow(QMainWindow):
         self._connect()
         self._restore_settings()
 
+        self.btn_update = QPushButton("⟳  Check for updates")
+        self.btn_update.setToolTip(f"You have version {__version__}. Click to get the latest from GitHub.")
+        self.btn_update.clicked.connect(self.update_clicked)
+        self.menuBar().setCornerWidget(self.btn_update, Qt.TopRightCorner)
+        self._latest = None
+        self.upd_check = None
+        self.upd_apply = None
+        QTimer.singleShot(3000, lambda: self.check_updates(silent=True))
+
         self.tick = QTimer(self)
         self.tick.setInterval(33)
         self.tick.timeout.connect(self._on_tick)
@@ -199,6 +209,10 @@ class MainWindow(QMainWindow):
         self._act(m, "Next subtitle", self.next_cue, "Ctrl+Down")
 
         m = mb.addMenu("&Help")
+        self._act(m, "Check for updates...", lambda: self.check_updates(silent=False))
+        self._act(m, "Download page on GitHub", lambda: __import__("webbrowser").open(
+            "https://github.com/PixelMonkLab/CaptionCraft/releases/latest"))
+        m.addSeparator()
         self._act(m, "Keyboard shortcuts", self.show_shortcuts)
         self._act(m, "Open models folder", self.open_models_folder)
         self._act(m, "About", self.about)
@@ -841,6 +855,81 @@ class MainWindow(QMainWindow):
                                     f"Video not found:\n{p.video_path}\nUse File > Open video to relink it.")
         self.undo_stack.clear()
         self._after_edit(mark_dirty=False)
+
+    # ================================================================ updates
+    def check_updates(self, silent=True):
+        if self.upd_check and self.upd_check.isRunning():
+            return
+        if not silent:
+            self.btn_update.setText("Checking...")
+            self.btn_update.setEnabled(False)
+        self.upd_check = UpdateCheckWorker(self)
+        self.upd_check.result.connect(lambda a, l, e: self._on_update_result(a, l, e, silent))
+        self.upd_check.start()
+
+    def _on_update_result(self, available, latest, error, silent):
+        self.btn_update.setEnabled(True)
+        if error:
+            self.btn_update.setText("⟳  Check for updates")
+            if not silent:
+                QMessageBox.warning(self, "Update", f"Couldn't reach GitHub:\n{error}")
+            return
+        if available:
+            self._latest = latest
+            self.btn_update.setText(f"⬆  Update to v{latest}")
+            self.btn_update.setObjectName("primary")
+            self.btn_update.setStyleSheet("")
+            self.btn_update.style().unpolish(self.btn_update)
+            self.btn_update.style().polish(self.btn_update)
+            self.statusBar().showMessage(f"A new version (v{latest}) is available - click Update at the top right.", 10000)
+            if not silent:
+                self.update_clicked()
+        else:
+            self.btn_update.setText(f"✓  Up to date (v{__version__})")
+            if not silent:
+                QMessageBox.information(self, "Update", f"You already have the latest version (v{__version__}).")
+
+    def update_clicked(self):
+        if not self._latest:
+            self.check_updates(silent=False)
+            return
+        from .. import updater
+        if not updater.can_self_update():
+            if QMessageBox.question(self, "Update available",
+                                    f"Version {self._latest} is available.\n\nOpen the download page?") == QMessageBox.Yes:
+                import webbrowser
+                webbrowser.open(updater.RELEASES_URL)
+            return
+        notes = updater.changelog_for(self._latest)
+        msg = f"Update CaptionCraft from v{__version__} to v{self._latest}?"
+        if notes:
+            msg += "\n\nWhat's new:\n" + notes[:1200]
+        msg += "\n\nThe app will restart. Save your project first if you need it."
+        if QMessageBox.question(self, "Update", msg) != QMessageBox.Yes:
+            return
+        if self.dirty and self.project.cues:
+            if QMessageBox.question(self, "Update", "Save the current project before updating?") == QMessageBox.Yes:
+                if not self.save_project():
+                    return
+        self.btn_update.setEnabled(False)
+        self.btn_update.setText("Updating...")
+        self.upd_apply = UpdateApplyWorker(self)
+        self.upd_apply.status.connect(lambda s: (self.btn_update.setText(s[:40]), self.statusBar().showMessage(s)))
+        self.upd_apply.done.connect(self._on_updated)
+        self.upd_apply.failed.connect(self._on_update_failed)
+        self.upd_apply.start()
+
+    def _on_updated(self):
+        from .. import updater
+        QMessageBox.information(self, "Update", f"Updated to v{self._latest}. CaptionCraft will now restart.")
+        self.dirty = False
+        self._save_settings()
+        updater.restart()
+
+    def _on_update_failed(self, msg):
+        self.btn_update.setEnabled(True)
+        self.btn_update.setText(f"⬆  Update to v{self._latest}")
+        QMessageBox.warning(self, "Update failed", f"{msg}\n\nYou can also download it from GitHub (Help > Download page).")
 
     # ================================================================ misc
     def show_shortcuts(self):

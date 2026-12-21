@@ -14,8 +14,21 @@ for c in python3.12 python3.11 python3.13 python3.10 \
   fi
 done
 if [ -z "$PY" ]; then
-  echo "ERROR: Python 3.10-3.13 not found."
-  echo "Install Python 3.12 from https://www.python.org/downloads/macos/ and run this again."
+  # No suitable Python: fetch a private Python 3.12 with "uv" (no admin password needed)
+  echo "Python 3.10-3.13 not found ($(python3 --version 2>/dev/null || echo 'no python3'))."
+  echo "Downloading a private Python 3.12 for CaptionCraft (one time, ~30 MB)..."
+  export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+  if ! command -v uv >/dev/null 2>&1; then
+    curl -LsSf https://astral.sh/uv/install.sh | sh || true
+    export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+  fi
+  if command -v uv >/dev/null 2>&1 && uv python install 3.12; then
+    PY="$(uv python find 3.12)"
+  fi
+fi
+if [ -z "$PY" ]; then
+  echo "ERROR: Could not get Python 3.12 automatically."
+  echo "Install it from https://www.python.org/downloads/macos/ and run this again."
   read -r -p "Press Enter to close..." _
   exit 1
 fi
