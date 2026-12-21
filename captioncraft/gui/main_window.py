@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
                                QMainWindow, QMessageBox, QPushButton, QSlider, QSplitter,
                                QStatusBar, QTabWidget, QVBoxLayout, QWidget, QPlainTextEdit,
@@ -91,13 +91,24 @@ class MainWindow(QMainWindow):
         for r in ("0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x"):
             self.speed.addItem(r, float(r[:-1]))
         self.speed.setCurrentText("1x")
+        # audio output: follow the system's selected output (headphones etc.) or a chosen device
+        self.media_devices = QMediaDevices(self)
+        self.out_combo = QComboBox()
+        self.out_combo.setToolTip("Where the sound plays. 'System output' follows your Mac's\n"
+                                  "current choice (e.g. headphones) automatically.")
+        self.out_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.out_combo.setMinimumContentsLength(12)
+        self._fill_outputs()
+        self.media_devices.audioOutputsChanged.connect(self._on_outputs_changed)
+        self.out_combo.activated.connect(lambda _: self._apply_output())
         trans = QHBoxLayout()
         for w in (self.btn_play, self.btn_back, self.btn_fwd, self.btn_prev, self.btn_next):
             trans.addWidget(w)
         trans.addWidget(self.time_lbl)
         trans.addWidget(self.slider, 1)
-        trans.addWidget(QLabel("Vol"))
+        trans.addWidget(QLabel("🔊"))
         trans.addWidget(self.vol)
+        trans.addWidget(self.out_combo)
         trans.addWidget(self.speed)
 
         # cue edit toolbar
@@ -177,6 +188,11 @@ class MainWindow(QMainWindow):
 
         QApplication.instance().installEventFilter(self)
 
+        self.out_timer = QTimer(self)          # follow system output changes (e.g. headphones selected)
+        self.out_timer.setInterval(1500)
+        self.out_timer.timeout.connect(lambda: self.out_combo.currentData() is None and self._apply_output())
+        self.out_timer.start()
+
         self.tick = QTimer(self)
         self.tick.setInterval(33)
         self.tick.timeout.connect(self._on_tick)
@@ -215,6 +231,10 @@ class MainWindow(QMainWindow):
         save_btn.setToolTip("Save everything (subtitles, style, settings) to continue later (Ctrl+S)")
         save_btn.clicked.connect(lambda: self.save_project())
         h.addWidget(save_btn)
+        batch_btn = QPushButton("🗂  Batch")
+        batch_btn.setToolTip("Subtitle many videos at once, each with its own script (Ctrl+B)")
+        batch_btn.clicked.connect(lambda: self.open_batch())
+        h.addWidget(batch_btn)
         h.addSpacing(16)
         self.file_lbl = QLabel("No video yet - open or drop one to start")
         self.file_lbl.setObjectName("tag")
@@ -238,6 +258,7 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("&File")
         self._act(m, "Open video / audio...", self.open_video_dialog, QKeySequence.Open)
         self._act(m, "Import subtitle file...", self.import_subs_dialog, "Ctrl+I")
+        self._act(m, "Batch: many videos at once...", lambda: self.open_batch(), "Ctrl+B")
         m.addSeparator()
         self._act(m, "Open project...", self.open_project_dialog, "Ctrl+Shift+O")
         self._act(m, "Save project", self.save_project, QKeySequence.Save)
@@ -406,6 +427,11 @@ class MainWindow(QMainWindow):
 
     # ================================================================ media
     def _on_drop(self, files):
+        from .batch import VIDEO_EXT
+        vids = [x for x in files if Path(x).suffix.lower() in VIDEO_EXT]
+        if len(vids) > 1 or any(os.path.isdir(x) for x in files):
+            self.open_batch(files)          # several videos -> batch window
+            return
         f = files[0]
         ext = Path(f).suffix.lower()
         if ext in (".srt", ".vtt", ".ass", ".ssa", ".sbv", ".json"):
@@ -419,6 +445,36 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentIndex(0)
         else:
             self.load_video(f)
+
+    # ================================================================ batch
+    def open_batch(self, files=None):
+        from .batch import BatchDialog
+        if getattr(self, "batch_dlg", None) is None:
+            self.batch_dlg = BatchDialog(self._batch_settings, self)
+            self.batch_dlg.openInEditor.connect(self.load_project)
+        if files:
+            paths = []
+            for x in files:
+                if os.path.isdir(x):
+                    paths += [str(p) for p in sorted(Path(x).iterdir()) if p.is_file()]
+                else:
+                    paths.append(x)
+            self.batch_dlg.add_files(paths)
+        self.batch_dlg.show()
+        self.batch_dlg.raise_()
+        self.batch_dlg.activateWindow()
+
+    def _batch_settings(self):
+        from .batch import BatchSettings
+        if self.gen_worker and self.gen_worker.isRunning():
+            QMessageBox.information(self, "Batch", "Please wait until the current video finishes generating.")
+            return None
+        ep = self.export_panel
+        return BatchSettings(opts=self.gen_panel.options(), seg=self.gen_panel.segment(),
+                             style=copy.deepcopy(self.project.style), formats=ep.selected_formats(),
+                             srt_styled=ep.srt_styled.isChecked(), bom=ep.bom.isChecked(),
+                             crf=ep.crf.value(), preset=ep.preset.currentText(),
+                             fonts_dir=ep.fonts.text().strip() or None)
 
     def open_video_dialog(self):
         f, _ = QFileDialog.getOpenFileName(self, "Open video", self.settings.value("last_dir", ""), VIDEO_FILTER)
@@ -529,12 +585,40 @@ class MainWindow(QMainWindow):
     def _on_state(self, st):
         self.btn_play.setText("⏸  Pause" if st == QMediaPlayer.PlaybackState.PlayingState else "▶  Play")
 
+    # ---------- audio output device
+    def _fill_outputs(self):
+        cur = self.out_combo.currentData() if self.out_combo.count() else None
+        self.out_combo.blockSignals(True)
+        self.out_combo.clear()
+        self.out_combo.addItem("🔈 System output", None)
+        for dev in QMediaDevices.audioOutputs():
+            self.out_combo.addItem(dev.description(), bytes(dev.id()))
+        i = self.out_combo.findData(cur) if cur is not None else 0
+        self.out_combo.setCurrentIndex(max(0, i))
+        self.out_combo.blockSignals(False)
+
+    def _apply_output(self):
+        want = self.out_combo.currentData()
+        dev = QMediaDevices.defaultAudioOutput()
+        if want is not None:
+            for d in QMediaDevices.audioOutputs():
+                if bytes(d.id()) == want:
+                    dev = d
+                    break
+        if not dev.isNull() and dev != self.audio.device():
+            self.audio.setDevice(dev)
+
+    def _on_outputs_changed(self):
+        self._fill_outputs()
+        self._apply_output()          # e.g. headphones plugged in -> switch right away
+
     def toggle_play(self):
         if not self.project.video_path:
             return
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.player.pause()
         else:
+            self._apply_output()      # always play on the currently selected system output
             self.player.play()
 
     def now(self) -> float:
@@ -578,6 +662,10 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Generate", "Open a video first (File > Open, or drag it onto the preview).")
             return
         if self.gen_worker and self.gen_worker.isRunning():
+            return
+        bd = getattr(self, "batch_dlg", None)
+        if bd is not None and bd.worker is not None and bd.worker.isRunning():
+            QMessageBox.information(self, "Generate", "A batch is running - please wait until it finishes.")
             return
         opts = self.gen_panel.options()
         if self.project.cues and QMessageBox.question(

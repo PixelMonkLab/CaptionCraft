@@ -17,6 +17,7 @@ A native desktop app (Windows, macOS, Linux) that turns any video into subtitle 
 
 * **Auto subtitles:** the app listens to the audio and writes the subtitles itself, with timing for every word. It runs fully offline.
 * **Script alignment:** you paste your script and the app matches every word to when it is spoken. The text stays exactly as you wrote it and only the timing comes from the audio.
+* **Batch:** subtitle many videos at once, each with its own script (matched by file name) - 🗂 Batch button.
 * **Template gallery:** 20 ready-made looks shown as live preview cards on your own video, with *★ CaptionCraft Standard* as the default. You can also save your own.
 * **Hinglish done right:** Hindi speech written the way people actually type it (*"Doston, phone scroll karte hue aisi animated reels toh aapne bahut dekhi hongi"*), with English words detected and kept in English.
 * **Full styling with a live preview:** font, size, colours, outline, shadow, background box, 9 positions, margins, uppercase, and karaoke word highlight for Reels and Shorts. You can also drag the subtitle up and down on the video.

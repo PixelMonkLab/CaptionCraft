@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.0-beta.6
+- New: **Batch** (🗂 Batch button, Ctrl+B, or drop several videos at once) - subtitle many videos in one go.
+  Each video can have its own script; scripts are matched to videos by file name automatically
+  (EP02_Final.mp4 ↔ EP02_script.txt), or set / paste one per row. Saves subtitle files, a project per
+  video (double-click to open and fix) and optionally a burned-in MP4.
+- Fixed: **sound played on the speakers even when headphones were selected** - the app now follows the
+  Mac's selected output live, and there is an output picker next to the volume slider.
+
 ## v1.0.0-beta.5
 - Fixed: **script mode skipped the start** and squeezed the first lines into a split second. The script was
   given to the speech engine as a hint, which makes Whisper skip audio it thinks it already "knows".
