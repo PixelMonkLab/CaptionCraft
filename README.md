@@ -19,7 +19,8 @@ You need **Python 3.10 or newer** (https://www.python.org/downloads/). On Window
 | System | How to start |
 |---|---|
 | **Windows** | Double-click **`run_windows.bat`** |
-| **macOS / Linux** | Run `./run_mac_linux.sh` in a terminal |
+| **macOS** | Double-click **`CaptionCraft.command`** (first time: right-click → Open) |
+| **Linux** | Run `./run_mac_linux.sh` in a terminal |
 
 On the first launch the app creates a private environment and installs everything it needs (PySide6, faster-whisper, FFmpeg). This takes a few minutes. Later launches are instant. **FFmpeg is bundled, so you don't need to install it.**
 
