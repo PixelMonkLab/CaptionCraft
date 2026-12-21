@@ -77,13 +77,33 @@ class VideoCanvas(QWidget):
             p.setRenderHint(QPainter.SmoothPixmapTransform, True)
             p.drawImage(fr, self.image)
         else:
-            p.fillRect(fr, QColor("#2a2d38"))
-            p.setPen(QColor("#8a8d9a"))
+            from PySide6.QtGui import QLinearGradient
+            g = QLinearGradient(fr.topLeft(), fr.bottomRight())
+            g.setColorAt(0, QColor("#221d3d"))
+            g.setColorAt(1, QColor("#15161c"))
+            p.fillRect(fr, g)
+            zone = fr.adjusted(fr.width() * 0.18, fr.height() * 0.14, -fr.width() * 0.18, -fr.height() * 0.42)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setPen(QPen(QColor(124, 92, 255, 200), 2, Qt.DashLine))
+            p.setBrush(QColor(124, 92, 255, 22))
+            p.drawRoundedRect(zone, 16, 16)
             f = QFont()
-            f.setPointSize(13)
+            f.setPointSizeF(max(10.0, zone.height() * 0.16))
             p.setFont(f)
-            p.drawText(fr.adjusted(0, 0, 0, -fr.height() * 0.35), Qt.AlignCenter,
-                       "Drop a video here\nor File > Open Video (Ctrl+O)")
+            p.setPen(QColor("#d7d2ff"))
+            p.drawText(zone.adjusted(0, 0, 0, -zone.height() * 0.45), Qt.AlignHCenter | Qt.AlignBottom, "🎬")
+            f.setPointSizeF(max(10.0, zone.height() * 0.085))
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor("#ffffff"))
+            p.drawText(zone.adjusted(0, zone.height() * 0.55, 0, 0), Qt.AlignHCenter | Qt.AlignTop,
+                       "Drop your video here")
+            f.setBold(False)
+            f.setPointSizeF(max(8.0, zone.height() * 0.055))
+            p.setFont(f)
+            p.setPen(QColor("#9a9cab"))
+            p.drawText(zone.adjusted(0, zone.height() * 0.72, 0, 0), Qt.AlignHCenter | Qt.AlignTop,
+                       "MP4 · MOV · MKV · or click 📂 Open video")
         idx = cue_at(self.cues, self.time)
         cue = self.cues[idx] if idx is not None else (SAMPLE if (self.show_sample and not self.cues) else None)
         self._sub_rect = paint_subtitle(p, fr, cue, self.style, self.time) if cue else None

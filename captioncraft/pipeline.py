@@ -94,8 +94,15 @@ def generate(video: str, opts: GenerateOptions, seg: SegmentSettings,
             words = words_to_hinglish(words)
         elif hindi_style == HINDI_MIXED and (res.language or language) == "hi":
             words = words_english_in_hindi(words)
+        from . import wordfixes
+        words = wordfixes.fix_words(words)
         cues = segment_words(words, seg)
     _clamp(cues, duration)
+    from . import wordfixes
+    pairs = wordfixes.load()
+    if pairs:
+        wordfixes.fix_cues(cues, pairs)
+        words = wordfixes.fix_words(words, pairs)
     progress(1.0, f"Done - {len(cues)} subtitles")
     return GenerateResult(cues, words, res.language, duration)
 

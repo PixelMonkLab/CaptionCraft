@@ -15,7 +15,14 @@ CLAUSE_END = tuple(",;:，、—–")
 # Words a line should preferably not END with (break before them instead).
 WEAK_LINE_END = {"a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "for",
                  "with", "is", "are", "was", "my", "your", "his", "her", "our", "their",
-                 "और", "का", "की", "के", "में", "से", "को", "पर", "है", "तो"}
+                 "और", "का", "की", "के", "में", "से", "को", "पर", "है", "तो",
+                 # Hinglish determiners / modifiers that belong with the next word
+                 "sabse", "bahut", "ek", "is", "us", "isi", "usi", "apna", "apni", "apne", "mera", "meri",
+                 "mere", "har", "koi", "kuch", "kisi", "itna", "itni", "aisa", "aisi", "aise", "yeh", "woh",
+                 "this", "that", "these", "those", "very", "my", "our", "some", "every", "each"}
+VERB_END = {"hai", "hain", "tha", "thi", "the", "hoga", "hogi", "honge", "ho", "hoon", "gaya", "gayi",
+            "gaye", "karo", "kijiye", "dijiye", "dekhiye", "chahiye", "is", "are", "was", "were",
+            "है", "हैं", "था", "थी", "थे"}
 
 
 def join_words(words: Sequence[Word]) -> str:
@@ -63,46 +70,114 @@ def _chunk_fixed(words: List[Word], s: SegmentSettings) -> List[List[Word]]:
     return out
 
 
+CONJ = {"aur", "toh", "to", "ki", "par", "pe", "jo", "ya", "lekin", "kyonki", "kyunki", "jaise", "phir",
+        "agar", "jab", "tab", "magar", "balki", "yaani", "matlab", "ya", "na",
+        "and", "but", "or", "so", "because", "which", "that", "when", "if", "then", "while",
+        "और", "तो", "कि", "पर", "जो", "या", "लेकिन", "क्योंकि", "जैसे", "फिर", "अगर", "जब"}
+NO_START = {"hai", "hain", "tha", "thi", "the", "hoga", "hogi", "honge", "ho", "hoon", "raha", "rahe",
+            "rahi", "sakte", "sakta", "sakti", "ke", "ki", "ka", "ko", "se", "mein", "ne", "wala", "wali",
+            "wale", "diya", "liya", "gaya", "gayi", "gaye", "dena", "lena", "jaana", "chahiye",
+            "है", "हैं", "था", "थी", "थे", "के", "की", "का", "को", "से", "में", "ने", "रहा", "रहे", "रही",
+            "'s", "n't"}
+
+
+def _clean(w: Word) -> str:
+    return w.clean.lower().strip(".,!?;:\"'()[]…-।")
+
+
 def _chunk_smart(words: List[Word], s: SegmentSettings) -> List[List[Word]]:
+    """Phrase-aware splitting: split into sentences, then choose the best set of
+    break points inside each sentence (dynamic programming over a naturalness cost)."""
     max_chars = s.max_chars_per_line * s.max_lines
-    out, cur = [], []
+    sentences, cur = [], []
     for w in words:
-        if cur:
-            gap = w.start - cur[-1].end
-            too_long = _len(cur + [w]) > max_chars
-            too_slow = (w.end - cur[0].start) > s.max_duration
-            pause = gap > s.pause_split
-            if too_long or too_slow or pause:
-                # Prefer to cut at the last clause punctuation inside cur, if any,
-                # so the remainder flows into the next cue naturally.
-                if (too_long or too_slow) and s.split_on_punctuation:
-                    cut = _last_punct_index(cur)
-                    if cut is not None and cut >= len(cur) // 2 and cut < len(cur) - 1:
-                        out.append(cur[:cut + 1])
-                        cur = cur[cut + 1:]
-                        # re-check after the cut
-                        if _len(cur + [w]) > max_chars or (w.end - cur[0].start) > s.max_duration:
-                            out.append(cur)
-                            cur = []
-                        cur.append(w)
-                        continue
-                out.append(cur)
-                cur = []
+        if cur and (w.start - cur[-1].end) > s.pause_split:
+            sentences.append(cur)
+            cur = []
         cur.append(w)
-        if s.split_on_punctuation and w.clean.endswith(SENTENCE_END):
-            # end the cue at a sentence end unless it is very short
-            if _len(cur) >= max(8, max_chars * 0.25):
-                out.append(cur)
+        if s.split_on_punctuation and w.clean.rstrip('"\'”’').endswith(SENTENCE_END) \
+                and not w.clean.endswith("...") and not _inside_quote(cur):
+            # a very short sentence ("Mazaa aaya?") joins the next one
+            if _len(cur) >= 14:
+                sentences.append(cur)
                 cur = []
     if cur:
-        # avoid a tiny orphan cue at the very end
-        if out and len(cur) <= 1 and _len(out[-1] + cur) <= max_chars and \
-                (cur[-1].end - out[-1][0].start) <= s.max_duration and \
-                cur[0].start - out[-1][-1].end < s.pause_split:
-            out[-1].extend(cur)
+        sentences.append(cur)
+
+    out: List[List[Word]] = []
+    for sent in sentences:
+        out.extend(_dp_split(sent, s, max_chars))
+    # merge a tiny orphan into its neighbour when everything still fits
+    merged: List[List[Word]] = []
+    for g in out:
+        if merged and _len(g) < 8 and len(g) <= 2 and _len(merged[-1] + g) <= max_chars and \
+                (g[-1].end - merged[-1][0].start) <= s.max_duration and \
+                g[0].start - merged[-1][-1].end < 0.3 and \
+                not merged[-1][-1].clean.endswith(SENTENCE_END):
+            merged[-1] = merged[-1] + g
         else:
-            out.append(cur)
-    return out
+            merged.append(g)
+    return merged
+
+
+TARGET_FILL = 0.66
+LONG_PENALTY = 0.0
+
+
+def _inside_quote(ws: List[Word]) -> bool:
+    return sum(w.text.count('"') + w.text.count("“") + w.text.count("”") for w in ws) % 2 == 1
+
+
+def _dp_split(ws: List[Word], s: SegmentSettings, max_chars: int) -> List[List[Word]]:
+    n = len(ws)
+    if n == 0:
+        return []
+    target = max(8.0, TARGET_FILL * max_chars)
+    INF = float("inf")
+    best = [INF] * (n + 1)
+    back = [0] * (n + 1)
+    best[0] = 0.0
+    for j in range(1, n + 1):
+        for i in range(j - 1, -1, -1):
+            seg = ws[i:j]
+            chars = _len(seg)
+            dur = seg[-1].end - seg[0].start
+            if (chars > max_chars or dur > s.max_duration) and j - i > 1:
+                break                       # longer segments only get worse
+            cost = 1.0
+            if chars < target:
+                cost += ((target - chars) / target) ** 2 * 2.5
+            else:
+                cost += ((chars - target) / target) ** 2 * LONG_PENALTY
+            if j < n:                       # quality of the break after ws[j-1]
+                last, nxt = ws[j - 1], ws[j]
+                lc, nc = _clean(last), _clean(nxt)
+                if last.clean.endswith(CLAUSE_END + (":",)):
+                    cost -= 1.6
+                elif last.clean.endswith(("...", "…")):
+                    cost -= 1.2
+                if nc in CONJ:
+                    cost -= 0.7
+                if lc in WEAK_LINE_END or lc in CONJ:
+                    cost += 1.4
+                if nc in NO_START:
+                    cost += 2.0
+                if lc in VERB_END and not last.clean.endswith(CLAUSE_END):
+                    cost -= 0.6                 # clause ends on its verb
+                if _inside_quote(ws[:j]):
+                    cost += 1.5                 # don't break inside "quotes"
+                gap = nxt.start - last.end
+                if gap > 0.25:
+                    cost -= min(1.5, gap * 2)
+            if best[i] + cost < best[j]:
+                best[j] = best[i] + cost
+                back[j] = i
+    groups, j = [], n
+    while j > 0:
+        i = back[j]
+        groups.append(ws[i:j])
+        j = i
+    return groups[::-1]
 
 
 def _last_punct_index(words: List[Word]):

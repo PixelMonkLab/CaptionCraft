@@ -17,6 +17,8 @@ A native desktop app (Windows, macOS, Linux) that turns any video into subtitle 
 
 * **Auto subtitles:** the app listens to the audio and writes the subtitles itself, with timing for every word. It runs fully offline.
 * **Script alignment:** you paste your script and the app matches every word to when it is spoken. The text stays exactly as you wrote it and only the timing comes from the audio.
+* **Template gallery:** 20 ready-made looks shown as live preview cards on your own video, with *★ CaptionCraft Standard* as the default. You can also save your own.
+* **Hinglish done right:** Hindi speech written the way people actually type it (*"Doston, phone scroll karte hue aisi animated reels toh aapne bahut dekhi hongi"*), with English words detected and kept in English.
 * **Full styling with a live preview:** font, size, colours, outline, shadow, background box, 9 positions, margins, uppercase, and karaoke word highlight for Reels and Shorts. You can also drag the subtitle up and down on the video.
 * **Export to 11 formats:** SRT, VTT, ASS, SSA, SBV, TTML/DFXP, LRC, TXT, timed TXT, JSON (with word timings) and CSV.
 * **Burn-in:** renders a new MP4 with the subtitles drawn on the video, using the same styling you see in the preview.
@@ -100,7 +102,7 @@ python main.py --cli video.mp4
 
 # Hindi video + your script, Reels style, burn into a new MP4
 python main.py --cli video.mp4 --script script.txt --language hi \
-    --split "Reels: 3 words" --style "Reels / Shorts (bold karaoke)" --burn
+    --split "Reels: 3 words" --style "Reels bold karaoke" --burn
 
 # A whole folder, several formats, best model
 python main.py --cli "D:/videos/*.mp4" --formats srt,vtt,ass,json --model large-v3-turbo

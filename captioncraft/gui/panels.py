@@ -286,19 +286,26 @@ class StylePanel(QWidget):
         inner = QWidget()
         lay = QVBoxLayout(inner)
 
-        # presets
-        g = QGroupBox("Preset")
-        h = QHBoxLayout(g)
-        self.preset = QComboBox()
-        self.preset.setMinimumWidth(150)
-        self.preset.activated.connect(self._apply_preset)
-        b_save = QPushButton("Save as...")
+        # templates gallery
+        g = QGroupBox("Templates  -  click one to apply")
+        v = QVBoxLayout(g)
+        from .gallery import StyleGallery
+        self.gallery = StyleGallery()
+        self.gallery.picked.connect(self._apply_preset)
+        v.addWidget(self.gallery)
+        h = QHBoxLayout()
+        self.current_lbl = QLabel("")
+        self.current_lbl.setStyleSheet("color:#b9b3ff; font-weight:600")
+        b_save = QPushButton("★ Save my style...")
+        b_save.setToolTip("Save the current settings as your own template")
         b_save.clicked.connect(self._save_preset)
         b_del = QPushButton("Delete")
+        b_del.setToolTip("Delete one of your own (★) templates")
         b_del.clicked.connect(self._delete_preset)
-        h.addWidget(self.preset, 1)
+        h.addWidget(self.current_lbl, 1)
         h.addWidget(b_save)
         h.addWidget(b_del)
+        v.addLayout(h)
         lay.addWidget(g)
 
         # font
@@ -312,8 +319,17 @@ class StylePanel(QWidget):
         self.italic = QCheckBox("Italic")
         self.underline = QCheckBox("Underline")
         self.upper = QCheckBox("UPPERCASE")
-        for w in (self.bold, self.italic, self.underline, self.upper):
+        self.lower = QCheckBox("lowercase")
+        for w in (self.bold, self.italic, self.underline, self.upper, self.lower):
             row.addWidget(w)
+        self.upper.toggled.connect(lambda on: on and self.lower.setChecked(False))
+        self.lower.toggled.connect(lambda on: on and self.upper.setChecked(False))
+        self.nopunct = QCheckBox("Hide punctuation  (Doston aaj hum...)")
+        self.anim = QComboBox()
+        self.anim.addItem("None", "none")
+        self.anim.addItem("Fade in / out", "fade")
+        self.anim.addItem("Pop in", "pop")
+        self.anim.addItem("Fade + pop", "fadepop")
         self.color = ColorButton()
         self.opacity = _spin(0, 1, 1, 0.05, 2)
         self.spacing = _spin(-10, 50, 0, 0.5, 1, " px")
@@ -326,6 +342,8 @@ class StylePanel(QWidget):
         r2.addWidget(self.opacity)
         f.addRow("Colour:", r2)
         f.addRow("Letter spacing:", self.spacing)
+        f.addRow(self.nopunct)
+        f.addRow("Animation:", self.anim)
         lay.addWidget(g)
 
         # outline / shadow
@@ -410,8 +428,10 @@ class StylePanel(QWidget):
         for w in (self.size, self.opacity, self.spacing, self.outline, self.shadow, self.shadow_op,
                   self.bg_op, self.bg_pad, self.mv, self.ml, self.mr):
             w.valueChanged.connect(self._changed)
-        for w in (self.bold, self.italic, self.underline, self.upper, self.bg, self.karaoke):
+        for w in (self.bold, self.italic, self.underline, self.upper, self.lower, self.nopunct,
+                  self.bg, self.karaoke):
             w.toggled.connect(self._changed)
+        self.anim.currentIndexChanged.connect(self._changed)
         for w in (self.color, self.outline_color, self.shadow_color, self.bg_color, self.hl_color):
             w.changed.connect(self._changed)
         self.font.currentFontChanged.connect(self._changed)
@@ -421,19 +441,21 @@ class StylePanel(QWidget):
 
     # ------------------------------------------------------------------
     def _reload_presets(self, select=None):
-        self.preset.clear()
-        self._presets = dict(builtin_styles())
-        user = load_user_styles()
-        for k, v in user.items():
-            self._presets["★ " + k] = v
-        self.preset.addItems(list(self._presets.keys()))
-        if select and select in self._presets:
-            self.preset.setCurrentText(select)
+        self._presets = {}
+        for k, v in load_user_styles().items():       # your own templates first
+            self._presets["♥ " + k] = v
+        self._presets.update(builtin_styles())
+        self.gallery.set_styles(self._presets, select or self.style_obj.name)
 
-    def _apply_preset(self, _i):
-        st = self._presets.get(self.preset.currentText())
+    def set_preview_background(self, img):
+        self.gallery.set_background(img)
+
+    def _apply_preset(self, name):
+        st = self._presets.get(name)
         if st:
-            self.set_style(st.copy())
+            st = st.copy()
+            st.name = name
+            self.set_style(st)
             self._changed()
 
     def _save_preset(self):
@@ -442,12 +464,14 @@ class StylePanel(QWidget):
             st = self.style().copy()
             st.name = name.strip()
             save_user_style(st)
-            self._reload_presets("★ " + st.name)
+            self._reload_presets("♥ " + st.name)
 
     def _delete_preset(self):
-        name = self.preset.currentText()
-        if not name.startswith("★ "):
-            QMessageBox.information(self, "Delete preset", "Built-in presets can't be deleted.")
+        it = self.gallery.currentItem()
+        name = it.data(Qt.UserRole) if it else ""
+        if not name.startswith("♥ "):
+            QMessageBox.information(self, "Delete template", "Select one of your own (♥) templates to delete.\n"
+                                    "Built-in templates can't be deleted.")
             return
         delete_user_style(name[2:])
         self._reload_presets()
@@ -456,11 +480,19 @@ class StylePanel(QWidget):
         self._loading = True
         self.style_obj = st
         self.font.setCurrentFont(QFont(st.font_family))
+        self._loaded_combo_family = self.font.currentFont().family()   # may differ if font not installed
         self.size.setValue(st.font_size)
         self.bold.setChecked(st.bold)
         self.italic.setChecked(st.italic)
         self.underline.setChecked(st.underline)
         self.upper.setChecked(st.uppercase)
+        self.lower.setChecked(st.lowercase)
+        self.nopunct.setChecked(st.hide_punctuation)
+        i = self.anim.findData(st.animation)
+        self.anim.setCurrentIndex(i if i >= 0 else 0)
+        self.current_lbl.setText(f"Current: {st.name}")
+        if hasattr(self, "_presets"):
+            self.gallery.select_name(st.name)
         self.color.set_color(st.primary_color)
         self.opacity.setValue(st.text_opacity)
         self.spacing.setValue(st.letter_spacing)
@@ -491,10 +523,20 @@ class StylePanel(QWidget):
         if self._loading:
             return
         st = self.style_obj
-        st.font_family = self.font.currentFont().family()
+        fam = self.font.currentFont().family()
+        if fam != getattr(self, "_loaded_combo_family", None):
+            st.font_family = fam            # only when the user actually picked another font
         st.font_size = self.size.value()
         st.bold, st.italic = self.bold.isChecked(), self.italic.isChecked()
         st.underline, st.uppercase = self.underline.isChecked(), self.upper.isChecked()
+        st.lowercase, st.hide_punctuation = self.lower.isChecked(), self.nopunct.isChecked()
+        st.animation = self.anim.currentData() or "none"
+        base = self._presets.get(st.name) if hasattr(self, "_presets") else None
+        if base is not None and not _same_style(base, st):
+            if not st.name.endswith("(edited)"):
+                st.name = f"{st.name} (edited)"
+            self.gallery.clearSelection()
+        self.current_lbl.setText(f"Current: {st.name}")
         st.primary_color, st.text_opacity = self.color.color(), self.opacity.value()
         st.letter_spacing = self.spacing.value()
         st.outline_color, st.outline_width = self.outline_color.color(), self.outline.value()
@@ -510,6 +552,14 @@ class StylePanel(QWidget):
 
     def style(self) -> SubtitleStyle:
         return self.style_obj
+
+
+def _same_style(a: SubtitleStyle, b: SubtitleStyle) -> bool:
+    from dataclasses import asdict
+    da, db = asdict(a), asdict(b)
+    da.pop("name", None)
+    db.pop("name", None)
+    return da == db
 
 
 # =================================================================== EXPORT

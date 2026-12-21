@@ -62,6 +62,8 @@ class MainWindow(QMainWindow):
         # ---------- widgets
         self.canvas = VideoCanvas()
         self.sink.videoFrameChanged.connect(self.canvas.on_frame)
+        self._thumb_bg_pending = False
+        self.sink.videoFrameChanged.connect(self._maybe_thumb_bg)
         self.timeline = Timeline()
         self.table = CueTable()
         self.gen_panel = GeneratePanel()
@@ -110,6 +112,7 @@ class MainWindow(QMainWindow):
             ("setend", "End = playhead", "Set end of current/selected subtitle to playhead (Ctrl+])"),
             ("shift", "Shift all...", "Move all (or selected) subtitles earlier/later"),
             ("find", "Find && replace...", "Replace text in all subtitles"),
+            ("speaker", "🗣 Speaker...", "Add a speaker label like [Mummy] to the selected subtitles"),
         ]:
             b = QPushButton(label)
             b.setToolTip(tip)
@@ -137,17 +140,23 @@ class MainWindow(QMainWindow):
         left.setSizes([560, 300])
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.gen_panel, "1  Generate")
-        self.tabs.addTab(self.style_panel, "2  Style")
-        self.tabs.addTab(self.export_panel, "3  Export")
-        self.tabs.setMinimumWidth(400)
+        self.tabs.addTab(self.gen_panel, "🎙  Generate")
+        self.tabs.addTab(self.style_panel, "🎨  Style")
+        self.tabs.addTab(self.export_panel, "📤  Export")
+        self.tabs.setMinimumWidth(460)
 
         main = QSplitter(Qt.Horizontal)
         main.addWidget(left)
         main.addWidget(self.tabs)
-        main.setSizes([1000, 440])
+        main.setSizes([940, 500])
         main.setStretchFactor(0, 1)
-        self.setCentralWidget(main)
+        central = QWidget()
+        cl = QVBoxLayout(central)
+        cl.setContentsMargins(8, 6, 8, 4)
+        cl.setSpacing(6)
+        cl.addWidget(self._build_header())
+        cl.addWidget(main, 1)
+        self.setCentralWidget(central)
         self.setStatusBar(QStatusBar())
 
         self._build_menu()
@@ -179,6 +188,55 @@ class MainWindow(QMainWindow):
         self.tick.timeout.connect(self._on_tick)
         self.tick.start()
 
+    # ================================================================ header
+    def _build_header(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("header")
+        bar.setStyleSheet("""
+            #header { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #241f45, stop:1 #1b1c22);
+                      border: 1px solid #2e3039; border-radius: 10px; }
+            #header QPushButton { padding: 7px 14px; font-weight: 600; border-radius: 7px; }
+            #logo { font-size: 18px; font-weight: 800; color: white; }
+            #tag { color: #9a9cab; }
+        """)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(12, 8, 12, 8)
+        from pathlib import Path as _P
+        icon_path = _P(__file__).resolve().parents[2] / "assets" / "icon.png"
+        if icon_path.exists():
+            from PySide6.QtGui import QPixmap
+            ic = QLabel()
+            ic.setPixmap(QPixmap(str(icon_path)).scaled(30, 30, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            h.addWidget(ic)
+        logo = QLabel("CaptionCraft")
+        logo.setObjectName("logo")
+        h.addWidget(logo)
+        self.file_lbl = QLabel("No video yet - open or drop one to start")
+        self.file_lbl.setObjectName("tag")
+        h.addSpacing(12)
+        h.addWidget(self.file_lbl, 1)
+        for text, tip, fn, primary in [
+            ("📂  Open video", "Open a video or audio file (Ctrl+O)", self.open_video_dialog, False),
+            ("✨  Generate", "Create subtitles for this video", self._header_generate, True),
+            ("📤  Export", "Save subtitle files (Ctrl+E)", self._header_export, False),
+            ("🔥  Burn video", "Make a new MP4 with the subtitles drawn on it", self.burn, False),
+        ]:
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            if primary:
+                b.setObjectName("primary")
+            b.clicked.connect(fn)
+            h.addWidget(b)
+        return bar
+
+    def _header_generate(self):
+        self.tabs.setCurrentIndex(0)
+        self.generate()
+
+    def _header_export(self):
+        self.tabs.setCurrentIndex(2)
+        self.export_files()
+
     # ================================================================ menu
     def _build_menu(self):
         mb = self.menuBar()
@@ -207,10 +265,15 @@ class MainWindow(QMainWindow):
         self._act(m, "Set end to playhead", lambda: self.set_edge("end"), "Ctrl+]")
         self._act(m, "Shift timings...", self.shift_dialog)
         self._act(m, "Find && replace...", self.find_replace)
+        self._act(m, "Add speaker label to selected...", self.add_speaker, "Ctrl+L")
         m.addSeparator()
         self._act(m, "Re-wrap lines with current split settings", self.rewrap)
         self._act(m, "Fix overlaps && gaps", self.fix_overlaps)
         self._act(m, "Clear all subtitles", self.clear_all)
+
+        m = mb.addMenu("&Tools")
+        self._act(m, "My word fixes (custom spellings)...", self.word_fixes)
+        self._act(m, "Apply my word fixes to current subtitles", lambda: self._apply_fixes(None))
 
         m = mb.addMenu("&Playback")
         self._act(m, "Play / Pause", self.toggle_play, "Ctrl+P")
@@ -280,6 +343,7 @@ class MainWindow(QMainWindow):
         b["setend"].clicked.connect(lambda: self.set_edge("end"))
         b["shift"].clicked.connect(self.shift_dialog)
         b["find"].clicked.connect(self.find_replace)
+        b["speaker"].clicked.connect(self.add_speaker)
 
     # ================================================================ settings
     def _restore_settings(self):
@@ -288,7 +352,7 @@ class MainWindow(QMainWindow):
         i = g.model.findData(s.value("model", "small"))
         if i >= 0:
             g.model.setCurrentIndex(i)
-        i = g.language.findData(s.value("language", ""))
+        i = g.language.findData(s.value("language", "hi"))
         if i >= 0:
             g.language.setCurrentIndex(i)
         geo = s.value("geometry")
@@ -364,6 +428,8 @@ class MainWindow(QMainWindow):
         self.timeline.set_data(self.project.cues, info.duration)
         if not self.export_panel.basename.text():
             self.export_panel.basename.setPlaceholderText(Path(path).stem)
+        self._thumb_bg_pending = True
+        self.file_lbl.setText(f"🎬  {Path(path).name}   ·   {info.width}×{info.height}   ·   {fmt_time(info.duration)}")
         self.wave_worker = WaveformWorker(path, self)
         self.wave_worker.done.connect(self._on_wave)
         self.wave_worker.start()
@@ -380,9 +446,12 @@ class MainWindow(QMainWindow):
         px, _ = play_res(w, h)
         char_w = st.font_size * (0.62 if st.bold else 0.56) * (1.12 if st.uppercase else 1.0)
         chars = int((px - st.margin_l - st.margin_r) / max(1.0, char_w) * 0.85)
-        chars = max(10, min(42, chars))
+        chars = max(10, chars)
         g = self.gen_panel
         if g.words_per.value() == 0:
+            preset = g._seg_presets.get(g.seg_preset.currentText())
+            want = preset.max_chars_per_line if preset else g.max_chars.value()
+            chars = min(want, chars)
             g.max_chars.setValue(chars)
         row = (st.alignment - 1) // 3
         if ori == "vertical" and row == 0 and st.margin_v < 200:
@@ -396,6 +465,11 @@ class MainWindow(QMainWindow):
         msg = f"{label} detected - subtitles auto-sized to fit ({chars} characters per line)."
         self.statusBar().showMessage(msg, 8000)
         return msg
+
+    def _maybe_thumb_bg(self, _frame):
+        if self._thumb_bg_pending and self.canvas.image is not None:
+            self._thumb_bg_pending = False
+            QTimer.singleShot(50, lambda: self.style_panel.set_preview_background(self.canvas.image))
 
     def _on_wave(self, peaks):
         self.timeline.peaks = peaks
@@ -700,6 +774,45 @@ class MainWindow(QMainWindow):
             w.text = w.text.replace(find, rep)
         self._after_edit()
         self.statusBar().showMessage(f"Replaced {n} occurrence(s).", 5000)
+
+    def add_speaker(self):
+        rows = self.table.selected_rows()
+        if not rows:
+            idx = self._target_index()
+            rows = [idx] if idx is not None else []
+        if not rows:
+            self.statusBar().showMessage("Select the subtitles that this person says first.", 5000)
+            return
+        last = getattr(self, "_last_speaker", "")
+        name, ok = QInputDialog.getText(self, "Speaker label",
+                                        f"Who is speaking in the {len(rows)} selected subtitle(s)?\n"
+                                        "(Leave empty to remove labels)", text=last)
+        if not ok:
+            return
+        import re as _re
+        self._last_speaker = name.strip()
+        self.push_undo()
+        for r in rows:
+            c = self.project.cues[r]
+            body = _re.sub(r"^\[[^\]]*\]\s*", "", c.text)
+            c.text = f"[{name.strip()}] {body}" if name.strip() else body
+            if c.words and not c.words_match_text():
+                c.words = []
+        self._after_edit()
+
+    def word_fixes(self):
+        from .dialogs import WordFixesDialog
+        WordFixesDialog(self, apply_now=self._apply_fixes if self.project.cues else None).exec()
+
+    def _apply_fixes(self, pairs):
+        from .. import wordfixes
+        if not self.project.cues:
+            return
+        self.push_undo()
+        n = wordfixes.fix_cues(self.project.cues, pairs)
+        self.project.words = wordfixes.fix_words(self.project.words, pairs)
+        self._after_edit()
+        self.statusBar().showMessage(f"Word fixes applied to {n} subtitle(s).", 6000)
 
     def rewrap(self):
         if self.project.cues:

@@ -6,7 +6,7 @@ from typing import List, Optional, Tuple
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 
-from ..models import Cue, SubtitleStyle, ref_scale
+from ..models import Cue, SubtitleStyle, display_text, ref_scale
 
 
 def _qc(hex_color: str, opacity: float = 1.0) -> QColor:
@@ -29,7 +29,7 @@ def make_font(style: SubtitleStyle, scale: float) -> QFont:
 
 def _line_segments(cue: Cue, style: SubtitleStyle, t: float) -> List[List[Tuple[str, bool]]]:
     """Each line -> list of (text, highlighted)."""
-    up = (lambda s: s.upper()) if style.uppercase else (lambda s: s)
+    up = lambda s: display_text(s, style)
     lines = cue.text.split("\n")
     if style.karaoke and cue.words_match_text():
         out, wi = [], 0
@@ -40,7 +40,9 @@ def _line_segments(cue: Cue, style: SubtitleStyle, t: float) -> List[List[Tuple[
                 if wi >= len(cue.words):
                     break
                 w = cue.words[wi]
-                segs.append(((" " if k else "") + up(w.clean), w.start <= t))
+                txt = up(w.clean)
+                if txt:
+                    segs.append(((" " if segs else "") + txt, w.start <= t))
                 wi += 1
             out.append(segs)
         return out
@@ -122,12 +124,34 @@ def paint_subtitle(p: QPainter, frame: QRectF, cue: Cue, style: SubtitleStyle, t
 
     normal.setFillRule(Qt.WindingFill)
     hi.setFillRule(Qt.WindingFill)
+    # entrance / exit animation (same timing as the ASS export)
+    anim = style.animation or "none"
+    opacity, zoom = 1.0, 1.0
+    if anim in ("fade", "fadepop") and cue.end - cue.start > 0.3:
+        opacity = max(0.0, min(1.0, (t - cue.start) / 0.15, (cue.end - t) / 0.10))
+    if anim in ("pop", "fadepop"):
+        dt = t - cue.start
+        if 0 <= dt < 0.11:
+            zoom = 0.72 + (1.06 - 0.72) * dt / 0.11
+        elif 0.11 <= dt < 0.19:
+            zoom = 1.06 - 0.06 * (dt - 0.11) / 0.08
     full = QPainterPath(normal)
     full.addPath(hi)
     full.setFillRule(Qt.WindingFill)
     p.save()
     p.setRenderHint(QPainter.Antialiasing, True)
     p.setRenderHint(QPainter.TextAntialiasing, True)
+    if opacity < 1.0:
+        p.setOpacity(opacity)
+    if zoom != 1.0:
+        r0 = line_rects[0]
+        for lr in line_rects[1:]:
+            r0 = r0.united(lr)
+        a_x = r0.left() if col == 0 else r0.right() if col == 2 else r0.center().x()
+        a_y = r0.bottom() if row == 0 else r0.top() if row == 2 else r0.center().y()
+        p.translate(a_x, a_y)
+        p.scale(zoom, zoom)
+        p.translate(-a_x, -a_y)
 
     if style.background_enabled:
         pad = style.background_padding * scale

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import List, Optional
@@ -75,9 +76,9 @@ class Cue:
 
 @dataclass
 class SubtitleStyle:
-    name: str = "Classic"
+    name: str = "★ CaptionCraft Standard"
     font_family: str = "Arial"
-    font_size: float = 54.0
+    font_size: float = 52.0
     bold: bool = True
     italic: bool = False
     underline: bool = False
@@ -85,9 +86,9 @@ class SubtitleStyle:
     primary_color: str = "#FFFFFF"
     text_opacity: float = 1.0
     outline_color: str = "#000000"
-    outline_width: float = 3.0
+    outline_width: float = 2.5
     shadow_color: str = "#000000"
-    shadow_opacity: float = 0.6
+    shadow_opacity: float = 0.55
     shadow_offset: float = 2.0
     background_enabled: bool = False
     background_color: str = "#000000"
@@ -100,6 +101,9 @@ class SubtitleStyle:
     letter_spacing: float = 0.0
     karaoke: bool = False         # highlight each word as it is spoken
     highlight_color: str = "#FFD400"
+    lowercase: bool = False
+    hide_punctuation: bool = False   # "Doston, aaj..." -> "Doston aaj..." (popular for Reels)
+    animation: str = "none"          # none | fade | pop | fadepop
 
     def copy(self) -> "SubtitleStyle":
         return copy.deepcopy(self)
@@ -112,15 +116,17 @@ class SubtitleStyle:
 
 @dataclass
 class SegmentSettings:
-    max_chars_per_line: int = 42
-    max_lines: int = 2
-    max_duration: float = 6.0
-    min_duration: float = 0.8
-    min_gap: float = 0.06
-    pause_split: float = 0.7      # a silence longer than this starts a new cue
+    # Defaults = "CaptionCraft Standard": one line, phrase-based, like a hand-made
+    # broadcast SRT (benchmark: PKL-013-EP01_CC.srt).
+    max_chars_per_line: int = 44
+    max_lines: int = 1
+    max_duration: float = 3.5
+    min_duration: float = 0.6
+    min_gap: float = 0.08
+    pause_split: float = 0.4      # a silence longer than this starts a new cue
     split_on_punctuation: bool = True
     words_per_cue: int = 0        # 0 = automatic; 1-5 = short "reels" style chunks
-    extend_to_fill: float = 0.4   # keep subtitle on screen up to this long after speech
+    extend_to_fill: float = 0.5   # keep subtitle on screen up to this long after speech
 
     @classmethod
     def from_dict(cls, d: dict) -> "SegmentSettings":
@@ -164,6 +170,22 @@ class Project:
         p.style = SubtitleStyle.from_dict(d.get("style", {}))
         p.segment = SegmentSettings.from_dict(d.get("segment", {}))
         return p
+
+
+_PUNCT_RE = re.compile(r"[.,!?;:।॥…\"“”‘’()\[\]]|(?<!\w)'|'(?!\w)")
+
+
+def display_text(text: str, style: "SubtitleStyle") -> str:
+    """Text as it should appear on screen for this style (case, punctuation)."""
+    if style is None:
+        return text
+    if style.hide_punctuation:
+        text = "\n".join(" ".join(_PUNCT_RE.sub("", l).split()) for l in text.split("\n"))
+    if style.uppercase:
+        text = text.upper()
+    elif style.lowercase:
+        text = text.lower()
+    return text
 
 
 def cue_at(cues: List[Cue], t: float) -> Optional[int]:

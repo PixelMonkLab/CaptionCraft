@@ -323,6 +323,91 @@ finally: फाइनली
 first: फर्स्ट
 last: लास्ट
 main: मेन
+characters: कैरेक्टर्स करैक्टर्स कैरक्टर्स
+character: कैरेक्टर करैक्टर कैरक्टर
+Gemini: जेमिनी जैमिनी
+ideas: आइडियाज़ आइडियाज आईडियाज़ आइडियास
+twist: ट्विस्ट
+animated: एनिमेटेड एनीमेटेड
+animation: एनिमेशन एनीमेशन
+hook: हुक
+relatable: रिलेटेबल
+box: बॉक्स
+line: लाइन
+lines: लाइन्स लाइंस
+scroll: स्क्रॉल स्क्रोल
+pack: पैक
+feed: फीड फ़ीड
+situation: सिचुएशन सिचुएशंस
+situations: सिचुएशन्स
+emotion: इमोशन
+emotions: इमोशन्स इमोशंस
+emotional: इमोशनल
+relations: रिलेशन्स रिलेशंस
+mistake: मिस्टेक
+mistakes: मिस्टेक्स
+copy: कॉपी
+famous: फेमस
+cartoon: कार्टून
+platform: प्लेटफॉर्म प्लेटफ़ॉर्म
+platforms: प्लेटफॉर्म्स प्लेटफ़ॉर्म्स
+remove: रिमूव
+structure: स्ट्रक्चर
+Flow: फ्लो
+Edits: एडिट्स
+episodes: एपिसोड्स
+basics: बेसिक्स
+basic: बेसिक
+clear: क्लियर
+clip: क्लिप
+clips: क्लिप्स
+location: लोकेशन
+locations: लोकेशन्स लोकेशंस
+Ask: आस्क
+paste: पेस्ट
+explain: एक्सप्लेन
+side: साइड
+interesting: इंटरेस्टिंग इन्टरेस्टिंग
+natural: नेचुरल
+it: इट
+prompt: प्रॉम्प्ट प्रोम्प्ट
+prompts: प्रॉम्प्ट्स प्रोम्प्ट्स
+scene: सीन
+scenes: सीन्स
+shot: शॉट
+shots: शॉट्स
+script: स्क्रिप्ट
+voice: वॉइस वॉयस
+voiceover: वॉइसओवर
+cute: क्यूट
+funny: फनी फ़नी
+comedy: कॉमेडी
+angle: एंगल
+zoom: ज़ूम जूम
+speed: स्पीड
+slow: स्लो
+motion: मोशन
+generate: जनरेट
+create: क्रिएट
+reference: रेफरेंस रेफ़रेंस
+consistent: कंसिस्टेंट
+premium: प्रीमियम
+subscription: सब्सक्रिप्शन
+Canva: कैनवा
+InShot: इनशॉट
+Midjourney: मिडजर्नी
+Veo: वीओ
+character's: कैरेक्टर'स
+dialogue: डायलॉग
+dialogues: डायलॉग्स
+input: इनपुट
+output: आउटपुट
+quick: क्विक
+lighting: लाइटिंग
+park: पार्क
+shorts: शॉर्ट्स
+short: शॉर्ट
+easy: ईज़ी ईजी
 """
 
 EXACT: Dict[str, str] = {}
@@ -341,7 +426,7 @@ def _keys() -> Dict[str, str]:
         _KEYS = {}
         for d, en in EXACT.items():
             k = phonetic_key(d)
-            if len(k) >= 4:
+            if len(k) >= 6:
                 _KEYS.setdefault(k, en)
     return _KEYS
 
@@ -355,4 +440,4 @@ def english_for(deva_word: str) -> Optional[str]:
     if w in COMMON:            # a real Hindi word - never replace it
         return None
     k = phonetic_key(w)
-    return _keys().get(k) if len(k) >= 4 else None
+    return _keys().get(k) if len(k) >= 6 else None

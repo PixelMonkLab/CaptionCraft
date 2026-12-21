@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.0.0-beta.4
+- New: **Template gallery** in the Style tab - 20 templates shown as live preview cards on your own video
+  (YouTube box, Netflix, Reels karaoke, Hormozi pop, MrBeast bold, Neon glow, Kids comic, News, Podcast...)
+- New default template **★ CaptionCraft Standard** - one line, natural phrase breaks, 80 ms gaps
+  (modelled on a hand-made broadcast SRT; reproduces 85% of its line breaks)
+- Much better **Hinglish**: yeh / woh / toh / nahi / mein / hain, long vowels (nishaan, sawaal, dobaara),
+  kehte / pehle, taraf, chaliye, achchhi... 100% word match on the benchmark episode
+- More English words detected in Hindi speech (characters, twist, Gemini, prompt, relatable, scroll...)
+- New: smarter line splitting - breaks after commas and verbs, never inside "quotes", never after "ek/sabse/apna"
+- New: **animations** (fade, pop, fade + pop), **hide punctuation**, **lowercase**
+- New: **My word fixes** (Tools menu) - your own spellings, applied automatically every time
+- New: **Speaker labels** - mark lines as [Mummy], [Dadi]... (🗣 Speaker button, Ctrl+L)
+- New look: header bar with Open / Generate / Export / Burn, drop zone, icon tabs
+- Default language is now Hindi with Hinglish output
+
 ## v1.0.0-beta.3
 - New: **Hinglish** subtitles - Hindi speech written in English letters ("Namaste doston, aaj hum...")
 - New: **English words are detected** in Hindi speech and written in proper English (video, subscribe,

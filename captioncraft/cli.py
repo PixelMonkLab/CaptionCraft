@@ -7,7 +7,7 @@ Examples
 
   # Hindi, use my script for exact wording, reels style, burn into video
   python main.py --cli video.mp4 --script script.txt --language hi \
-        --split "Reels: 3 words" --style "Reels / Shorts (bold karaoke)" --burn
+        --split "Reels: 3 words" --style "Reels bold karaoke" --burn
 
   # a whole folder of videos
   python main.py --cli D:/videos/*.mp4 --formats srt,vtt,ass --model large-v3-turbo
@@ -41,14 +41,14 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default="small", choices=[m for m, _ in MODELS])
     ap.add_argument("--language", default="", help="language code, e.g. en, hi, es (default: auto)")
     ap.add_argument("--translate", action="store_true", help="translate speech to English")
-    ap.add_argument("--hindi", default="native", choices=["native", "mixed", "hinglish"],
+    ap.add_argument("--hindi", default="hinglish", choices=["native", "mixed", "hinglish"],
                     help="Hindi text: native script, mixed (English words in English), or hinglish")
     ap.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     ap.add_argument("--formats", default="srt,ass", help="comma list: " + ",".join(formats.FORMATS).lower())
     ap.add_argument("--out", help="output folder (default: next to each video)")
     styles = {**builtin_styles(), **load_user_styles()}
-    ap.add_argument("--style", default="Classic (white + outline)", help="style preset: " + " | ".join(styles))
-    ap.add_argument("--split", default="Standard (2 lines, 42 chars)",
+    ap.add_argument("--style", default="★ CaptionCraft Standard", help="style preset: " + " | ".join(styles))
+    ap.add_argument("--split", default="★ CaptionCraft Standard (1 line, natural phrases)",
                     help="split preset: " + " | ".join(segment_presets()))
     ap.add_argument("--max-chars", type=int, help="override max characters per line")
     ap.add_argument("--max-lines", type=int, help="override max lines")

@@ -15,7 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Dict, List
 
-from .models import REFERENCE_HEIGHT, Cue, SubtitleStyle, Word, play_res
+from .models import REFERENCE_HEIGHT, Cue, SubtitleStyle, Word, display_text, play_res
 
 # ---------------------------------------------------------------- time helpers
 
@@ -71,7 +71,7 @@ def parse_time(s: str) -> float:
 
 
 def _txt(text: str, style: SubtitleStyle | None) -> str:
-    return text.upper() if (style and style.uppercase) else text
+    return display_text(text, style) if style else text
 
 
 # ---------------------------------------------------------------- exporters
@@ -200,16 +200,36 @@ def export_ass(cues: List[Cue], style: SubtitleStyle, width: int = 1920, height:
     avail = play_x - st.margin_l - st.margin_r
     for c in cues:
         text = _ass_text(c, st)
-        text = _fit_tag(c, st, avail) + text
+        text = _anim_tag(st, _fit_tag(c, st, avail)) + text
         lead = "Marked=0" if ssa else "0"
         out.write(f"Dialogue: {lead},{ts_ass(c.start)},{ts_ass(c.end)},Default,,0,0,0,,{text}\n")
     return out.getvalue()
 
 
+def _anim_tag(st: SubtitleStyle, fit: str) -> str:
+    """Entrance animation + fit-to-frame scaling as ASS override tags."""
+    pct = 100
+    if fit:
+        m = re.search(r"fscx(\d+)", fit)
+        pct = int(m.group(1)) if m else 100
+    a = st.animation
+    tags = ""
+    if a in ("fade", "fadepop"):
+        tags += "\\fad(150,100)"
+    if a in ("pop", "fadepop"):
+        s0, s1 = int(pct * 0.72), int(pct * 1.06)
+        tags += "\\fscx%d\\fscy%d\\t(0,110,\\fscx%d\\fscy%d)\\t(110,190,\\fscx%d\\fscy%d)" % (
+            s0, s0, s1, s1, pct, pct)
+        return "{" + tags + "}"
+    if tags:
+        return "{" + tags + "}" + fit
+    return fit
+
+
 def _fit_tag(c: Cue, st: SubtitleStyle, avail: float) -> str:
     """Shrink a cue whose longest single word could not fit the frame width
     (libass wraps between words, but cannot break a word)."""
-    words = c.plain.split() or [""]
+    words = display_text(c.plain, st).split() or [""]
     longest = max(len(w) for w in words)
     est = longest * st.font_size * (0.62 if st.bold else 0.56) + 2 * st.outline_width
     if st.uppercase:
@@ -239,6 +259,8 @@ def _ass_text(c: Cue, st: SubtitleStyle) -> str:
             nxt = c.words[i + 1].start if i + 1 < len(c.words) else c.end
             dur = max(1, int(round((nxt - w.start) * 100)))
             word = _txt(w.clean, st)
+            if not word:
+                continue
             sep = "\\N" if i in breaks else (" " if i > 0 and w.text[:1] == " " else "")
             pieces.append(f"{sep}{{\\k{dur}}}{_ass_escape(word)}")
         return "".join(pieces)
