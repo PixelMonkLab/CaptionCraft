@@ -7,7 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from ..models import REFERENCE_HEIGHT, Cue, SubtitleStyle, cue_at
+from ..models import REFERENCE_HEIGHT, Cue, SubtitleStyle, cue_at, ref_scale
 from .render import paint_subtitle
 
 SAMPLE = Cue(0, 1e9, "This is how your subtitles\nwill look on the video")
@@ -106,7 +106,8 @@ class VideoCanvas(QWidget):
     def mouseMoveEvent(self, e):
         if self._drag_start is not None:
             fr = self.frame_rect()
-            scale = fr.height() / REFERENCE_HEIGHT
+            scale = ref_scale(fr.width(), fr.height())
+            max_v = fr.height() / scale
             dy = (e.position().y() - self._drag_start.y()) / scale
             st = self.style
             if self._drag_row == 1:
@@ -123,9 +124,9 @@ class VideoCanvas(QWidget):
                 self._drag_margin = st.margin_v
                 self._drag_start = e.position()
             elif self._drag_row == 0:
-                st.margin_v = max(0.0, min(REFERENCE_HEIGHT, self._drag_margin - dy))
+                st.margin_v = max(0.0, min(max_v, self._drag_margin - dy))
             else:
-                st.margin_v = max(0.0, min(REFERENCE_HEIGHT, self._drag_margin + dy))
+                st.margin_v = max(0.0, min(max_v, self._drag_margin + dy))
             self.update()
             self.styleDragged.emit()
         elif self._sub_rect and self._sub_rect.adjusted(-10, -10, 10, 10).contains(e.position()):

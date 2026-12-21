@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog
 from .. import APP_NAME, IS_BETA, __version__
 from .. import formats
 from ..media import probe
-from ..models import Cue, Project, Word, cue_at
+from ..models import Cue, Project, Word, cue_at, orientation, play_res
 from ..segmenter import fix_timing, segment_words, resegment_cue_texts
 from .cue_table import CueTable
 from .panels import ExportPanel, GeneratePanel, StylePanel
@@ -354,10 +354,12 @@ class MainWindow(QMainWindow):
         self.canvas.set_video_size(info.width, info.height)
         self.player.setSource(QUrl.fromLocalFile(path))
         self.player.pause()      # shows first frame
+        fit_note = ""
         if not keep_cues:
             self.project.cues = []
             self.project.words = []
             self._after_edit(mark_dirty=False)
+            fit_note = self.auto_fit(info.width, info.height)
         self.timeline.peaks = []
         self.timeline.set_data(self.project.cues, info.duration)
         if not self.export_panel.basename.text():
@@ -368,8 +370,32 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME}{' Beta' if IS_BETA else ''} - {Path(path).name}")
         self.gen_panel.status.setText(
             f"Loaded {Path(path).name}  •  {info.width}x{info.height}  •  {fmt_time(info.duration)}"
-            + ("" if info.has_audio else "  •  NO AUDIO TRACK"))
+            + ("" if info.has_audio else "  •  NO AUDIO TRACK") + (f"\n{fit_note}" if fit_note else ""))
         self.statusBar().showMessage("Video loaded. Go to Generate and click 'Generate subtitles'.", 6000)
+
+    def auto_fit(self, w: int, h: int) -> str:
+        """Adapt line length and position to the video's orientation so subtitles fit the frame."""
+        ori = orientation(w, h)
+        st = self.project.style
+        px, _ = play_res(w, h)
+        char_w = st.font_size * (0.62 if st.bold else 0.56) * (1.12 if st.uppercase else 1.0)
+        chars = int((px - st.margin_l - st.margin_r) / max(1.0, char_w) * 0.85)
+        chars = max(10, min(42, chars))
+        g = self.gen_panel
+        if g.words_per.value() == 0:
+            g.max_chars.setValue(chars)
+        row = (st.alignment - 1) // 3
+        if ori == "vertical" and row == 0 and st.margin_v < 200:
+            st.margin_v = 320          # above the Reels / Shorts / TikTok buttons and caption
+        elif ori != "vertical" and row == 0 and st.margin_v >= 200:
+            st.margin_v = 70
+        self.style_panel.refresh_from_style()
+        self.canvas.update()
+        label = {"vertical": "Vertical (9:16) video", "square": "Square video",
+                 "horizontal": "Horizontal (16:9) video"}[ori]
+        msg = f"{label} detected - subtitles auto-sized to fit ({chars} characters per line)."
+        self.statusBar().showMessage(msg, 8000)
+        return msg
 
     def _on_wave(self, peaks):
         self.timeline.peaks = peaks

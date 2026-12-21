@@ -26,8 +26,12 @@ from .segmenter import fix_timing, segment_words, wrap_lines
 
 def _norm(tok: str) -> str:
     tok = unicodedata.normalize("NFKC", tok).lower()
-    return "".join(ch for ch in tok
-                   if not unicodedata.category(ch).startswith(("P", "S", "Z", "C")))
+    tok = "".join(ch for ch in tok if not unicodedata.category(ch).startswith(("P", "S", "Z", "C")))
+    if not tok:
+        return ""
+    # spelling-independent key: lets a Hinglish script match Hindi (Devanagari) speech
+    from .hinglish import phonetic_key
+    return phonetic_key(tok) or tok
 
 
 _TIMESTAMP_RE = re.compile(r"^\s*(\[[^\]]*\]|\(\d[\d:.,]*\))\s*")

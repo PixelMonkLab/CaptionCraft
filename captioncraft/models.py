@@ -8,9 +8,30 @@ from pathlib import Path
 from typing import List, Optional
 
 # All style sizes (font size, outline, margins...) are expressed in pixels of a
-# 1080-pixel-tall reference frame. They scale automatically to any video size,
-# so a style looks the same on a 720p, 1080p or 4K video.
+# reference frame whose SHORT side is 1080 px (1920x1080 for horizontal video,
+# 1080x1920 for vertical Reels/Shorts). They scale automatically to any video
+# size and orientation, so a style looks the same on 720p, 1080p, 4K or 9:16.
 REFERENCE_HEIGHT = 1080
+
+
+def ref_scale(width: float, height: float) -> float:
+    """Pixels per style unit for a frame of this size."""
+    return min(width, height) / REFERENCE_HEIGHT if width and height else 1.0
+
+
+def play_res(width: int, height: int):
+    """ASS canvas size: short side = 1080, same aspect ratio as the video."""
+    if not width or not height:
+        return 1920, 1080
+    s = REFERENCE_HEIGHT / min(width, height)
+    return int(round(width * s)), int(round(height * s))
+
+
+def orientation(width: int, height: int) -> str:
+    if not width or not height:
+        return "horizontal"
+    r = width / height
+    return "vertical" if r < 0.85 else "square" if r <= 1.18 else "horizontal"
 
 
 @dataclass

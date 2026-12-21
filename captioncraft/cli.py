@@ -41,6 +41,8 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default="small", choices=[m for m, _ in MODELS])
     ap.add_argument("--language", default="", help="language code, e.g. en, hi, es (default: auto)")
     ap.add_argument("--translate", action="store_true", help="translate speech to English")
+    ap.add_argument("--hindi", default="native", choices=["native", "mixed", "hinglish"],
+                    help="Hindi text: native script, mixed (English words in English), or hinglish")
     ap.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     ap.add_argument("--formats", default="srt,ass", help="comma list: " + ",".join(formats.FORMATS).lower())
     ap.add_argument("--out", help="output folder (default: next to each video)")
@@ -88,7 +90,8 @@ def main(argv=None) -> int:
             info = probe(f)
             opts = GenerateOptions(mode=mode, model=a.model, language=a.language,
                                    task="translate" if a.translate else "transcribe",
-                                   device=a.device, script=script, lines_as_cues=a.lines)
+                                   device=a.device, script=script, lines_as_cues=a.lines,
+                                   hindi_style=a.hindi)
             res = generate(f, opts, seg, progress=_bar)
             print()
             out_dir = Path(a.out) if a.out else Path(f).parent

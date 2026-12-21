@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.0-beta.3
+- New: **Hinglish** subtitles - Hindi speech written in English letters ("Namaste doston, aaj hum...")
+- New: Hindi script with English words kept in English ("नमस्ते दोस्तों, आज हम video से...")
+- New: your script can be in Hinglish, Hindi or English - it still matches Hindi speech
+- New: **vertical / horizontal video is detected automatically** - subtitle size, line length and
+  position adapt (Reels/Shorts: placed above the app buttons)
+- New: subtitles **always stay inside the frame** - long lines wrap, very long words shrink to fit
+
 ## v1.0.0-beta.2
 - Fixed: "open() got an unexpected keyword argument 'metadata_errors'" when generating subtitles
 

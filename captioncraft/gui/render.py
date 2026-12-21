@@ -6,7 +6,7 @@ from typing import List, Optional, Tuple
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 
-from ..models import REFERENCE_HEIGHT, Cue, SubtitleStyle
+from ..models import Cue, SubtitleStyle, ref_scale
 
 
 def _qc(hex_color: str, opacity: float = 1.0) -> QColor:
@@ -44,17 +44,47 @@ def _line_segments(cue: Cue, style: SubtitleStyle, t: float) -> List[List[Tuple[
                 wi += 1
             out.append(segs)
         return out
-    return [[(up(l), False)] for l in lines]
+    out = []
+    for l in lines:
+        toks = up(l).split(" ")
+        out.append([((" " if k else "") + t, False) for k, t in enumerate(toks) if t or k == 0])
+    return out
+
+
+def _wrap(lines, fm: QFontMetricsF, avail: float):
+    """Word-wrap each line so nothing is wider than `avail` (same as libass smart wrap)."""
+    out = []
+    for segs in lines:
+        cur, w = [], 0.0
+        for text, h in segs:
+            tw = fm.horizontalAdvance(text)
+            if cur and w + tw > avail:
+                out.append(cur)
+                text = text.lstrip()
+                tw = fm.horizontalAdvance(text)
+                cur, w = [], 0.0
+            cur.append((text, h))
+            w += tw
+        out.append(cur)
+    return out
 
 
 def paint_subtitle(p: QPainter, frame: QRectF, cue: Cue, style: SubtitleStyle, t: float) -> Optional[QRectF]:
     """Draw cue inside the video frame rect. Returns the bounding rect of the text block."""
     if not cue.text.strip():
         return None
-    scale = frame.height() / REFERENCE_HEIGHT
+    scale = ref_scale(frame.width(), frame.height())
+    avail = frame.width() - (style.margin_l + style.margin_r) * scale
     font = make_font(style, scale)
     fm = QFontMetricsF(font)
-    lines = _line_segments(cue, style, t)
+    segs = _line_segments(cue, style, t)
+    # a single word wider than the frame: shrink the font so it still fits
+    widest = max((fm.horizontalAdvance(s.strip()) for line in segs for s, _ in line), default=0)
+    if avail > 0 and widest + 2 * style.outline_width * scale > avail:
+        f = avail / (widest + 2 * style.outline_width * scale)
+        font.setPixelSize(max(1, int(font.pixelSize() * f)))
+        fm = QFontMetricsF(font)
+    lines = _wrap(segs, fm, max(1.0, avail))
     lh = fm.height()
     widths = [sum(fm.horizontalAdvance(s) for s, _ in segs) for segs in lines]
     block_h = lh * len(lines)
@@ -68,6 +98,8 @@ def paint_subtitle(p: QPainter, frame: QRectF, cue: Cue, style: SubtitleStyle, t
         top = frame.top() + mv
     else:
         top = frame.center().y() - block_h / 2
+    # keep the whole block inside the frame vertically
+    top = max(frame.top(), min(top, frame.bottom() - block_h))
 
     normal = QPainterPath()
     hi = QPainterPath()

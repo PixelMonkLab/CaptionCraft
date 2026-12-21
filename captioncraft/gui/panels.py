@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QColorDialog, QComboBox,
 
 from ..formats import FORMATS
 from ..models import SegmentSettings, SubtitleStyle
-from ..pipeline import MODE_ALIGN, MODE_AUTO, MODE_EVEN, GenerateOptions
+from ..pipeline import (HINDI_HINGLISH, HINDI_MIXED, HINDI_NATIVE, MODE_ALIGN, MODE_AUTO, MODE_EVEN,
+                        GenerateOptions)
 from ..presets import (builtin_styles, delete_user_style, load_user_styles, save_user_style,
                        segment_presets)
 from ..transcriber import LANGUAGES, MODELS
@@ -75,14 +76,22 @@ class GeneratePanel(QWidget):
         self.task = QComboBox()
         self.task.addItem("Same language as spoken", "transcribe")
         self.task.addItem("Translate to English", "translate")
+        self.task.currentIndexChanged.connect(lambda _: self._update_enabled())
         self.device = QComboBox()
         self.device.addItem("Auto (GPU if available)", "auto")
         self.device.addItem("CPU", "cpu")
         self.device.addItem("NVIDIA GPU (CUDA)", "cuda")
+        self.hindi = QComboBox()
+        self.hindi.addItem("Hinglish - Hindi in English letters (Namaste doston)", HINDI_HINGLISH)
+        self.hindi.addItem("Hindi script + English words in English (नमस्ते video)", HINDI_MIXED)
+        self.hindi.addItem("Pure Hindi script (नमस्ते वीडियो)", HINDI_NATIVE)
+        self.hindi.setToolTip("How Hindi speech is written. Used when Language is Hindi or Auto-detect.")
+        self.language.currentIndexChanged.connect(self._update_enabled)
         self.vad = QCheckBox("Skip silence / music (voice activity detection)")
         self.vad.setChecked(True)
         f.addRow("Model:", self.model)
         f.addRow("Language:", self.language)
+        f.addRow("Hindi text style:", self.hindi)
         f.addRow("Output:", self.task)
         f.addRow("Device:", self.device)
         f.addRow(self.vad)
@@ -173,6 +182,8 @@ class GeneratePanel(QWidget):
         self.g_engine.setEnabled(not self.rb_even.isChecked())
         self.g_script.setVisible(not self.rb_auto.isChecked())
         self.task.setEnabled(self.rb_auto.isChecked())
+        self.hindi.setEnabled(self.language.currentData() in ("", "hi")
+                              and self.task.currentData() != "translate")
 
     def _load_script(self):
         path, _ = QFileDialog.getOpenFileName(self, "Load script", "",
@@ -209,7 +220,7 @@ class GeneratePanel(QWidget):
         return GenerateOptions(mode=mode, model=self.model.currentData(), language=self.language.currentData(),
                                task=self.task.currentData(), device=self.device.currentData(),
                                script=self.script.toPlainText(), lines_as_cues=self.lines_as_cues.isChecked(),
-                               vad=self.vad.isChecked())
+                               vad=self.vad.isChecked(), hindi_style=self.hindi.currentData())
 
     def set_busy(self, busy: bool):
         self.btn_go.setEnabled(not busy)
@@ -368,7 +379,7 @@ class StylePanel(QWidget):
             grid.addWidget(b, i // 3, i % 3)
         hl.addLayout(grid)
         f = QFormLayout()
-        self.mv = _spin(0, 1080, 70, 5, 0, " px")
+        self.mv = _spin(0, 3000, 70, 5, 0, " px")
         self.ml = _spin(0, 1900, 40, 5, 0, " px")
         self.mr = _spin(0, 1900, 40, 5, 0, " px")
         f.addRow("Vertical margin:", self.mv)
