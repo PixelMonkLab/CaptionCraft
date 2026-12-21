@@ -6,6 +6,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach the builds to (leave empty for a test build)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -16,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14          # Apple Silicon (M1/M2/M3/M4)
+          - os: macos-latest      # Apple Silicon (M1/M2/M3/M4)
             asset: CaptionCraft-macOS-AppleSilicon.zip
           - os: windows-latest
             asset: CaptionCraft-Windows.zip
@@ -48,7 +53,7 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +63,8 @@ jobs:
           merge-multiple: true
       - name: Release notes from CHANGELOG
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          T="${{ inputs.tag || github.ref_name }}"
+          V="${T#v}"
           awk -v v="$V" '$0 ~ "^## v?"v {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
           cat >> notes.md <<'TXT'
 
@@ -69,7 +75,8 @@ jobs:
           TXT
       - uses: softprops/action-gh-release@v2
         with:
-          name: "CaptionCraft ${{ github.ref_name }}${{ contains(github.ref_name, 'beta') && ' (Beta)' || '' }}"
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: "CaptionCraft ${{ inputs.tag || github.ref_name }}${{ contains(inputs.tag || github.ref_name, 'beta') && ' (Beta)' || '' }}"
           files: out/*
           body_path: notes.md
           make_latest: true
