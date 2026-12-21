@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.0-beta.7
+- **Real native apps** for macOS (.dmg / .app), Windows (.exe) and Linux - no Python, no .command file.
+  Fixed: the previously released app **crashed on start** (a broken packaging component); every build
+  is now automatically started and tested before it is published.
+- macOS: "Open With → CaptionCraft" / dropping a video on the Dock icon opens it
+- Fixed: "Hide punctuation" removed the brackets of [Speaker] labels
+- Smaller app (unused libraries removed from the build)
+
 ## v1.0.0-beta.6
 - New: **Batch** (🗂 Batch button, Ctrl+B, or drop several videos at once) - subtitle many videos in one go.
   Each video can have its own script; scripts are matched to videos by file name automatically

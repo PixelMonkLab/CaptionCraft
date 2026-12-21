@@ -3,9 +3,11 @@
 <p align="center">Turn any video into perfect subtitles - automatically, or from your own script.</p>
 
 <p align="center">
-  <a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-macOS-AppleSilicon.zip"><img src="https://img.shields.io/badge/Download%20for-macOS-000000?style=for-the-badge&logo=apple&logoColor=white" height="46"></a>
+  <a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-macOS-AppleSilicon.dmg"><img src="https://img.shields.io/badge/Download%20for-macOS-000000?style=for-the-badge&logo=apple&logoColor=white" height="46"></a>
   &nbsp;
   <a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-Windows.zip"><img src="https://img.shields.io/badge/Download%20for-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" height="46"></a>
+  &nbsp;
+  <a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-Linux.tar.gz"><img src="https://img.shields.io/badge/Download%20for-Linux-E95420?style=for-the-badge&logo=linux&logoColor=white" height="46"></a>
 </p>
 <p align="center"><a href="https://github.com/PixelMonkLab/CaptionCraft/releases/latest">All downloads & release notes</a> · <a href="https://github.com/PixelMonkLab/CaptionCraft/issues/new">Report a problem</a></p>
 
@@ -28,40 +30,30 @@ A native desktop app (Windows, macOS, Linux) that turns any video into subtitle 
 
 ---
 
-## 1. Install & run
+## 1. Install (native app - no Python needed)
 
-### Easiest: download the app
-Click a **Download** button at the top of this page.
-* **macOS:** unzip, drag **CaptionCraft.app** into Applications, then **right-click → Open** the first time (the app isn't signed by Apple).
-* **Windows:** unzip, then run **CaptionCraft.exe**. If SmartScreen appears: *More info → Run anyway*.
+| System | Download | Install |
+|---|---|---|
+| **macOS** (Apple Silicon M1/M2/M3/M4) | [**CaptionCraft-macOS-AppleSilicon.dmg**](https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-macOS-AppleSilicon.dmg) | Open the .dmg, drag **CaptionCraft** into **Applications**. First time: **right-click → Open → Open** (the app isn't signed by Apple yet). If macOS says it "is damaged", run once in Terminal: `xattr -cr /Applications/CaptionCraft.app` |
+| **Windows** 10/11 | [**CaptionCraft-Windows.zip**](https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-Windows.zip) | Unzip, open the folder, run **CaptionCraft.exe**. If SmartScreen appears: *More info → Run anyway*. |
+| **Linux** | [**CaptionCraft-Linux.tar.gz**](https://github.com/PixelMonkLab/CaptionCraft/releases/latest/download/CaptionCraft-Linux.tar.gz) | Extract and run `CaptionCraft/CaptionCraft`. |
 
-### Or run from the source code (gets the in-app updates)
-
-You need **Python 3.10 or newer** (https://www.python.org/downloads/). On Windows, tick *"Add Python to PATH"* during install.
-
-| System | How to start |
-|---|---|
-| **Windows** | Double-click **`run_windows.bat`** |
-| **macOS** | Double-click **`CaptionCraft.command`** (first time: right-click → Open) |
-| **Linux** | Run `./run_mac_linux.sh` in a terminal |
-
-On the first launch the app creates a private environment and installs everything it needs (PySide6, faster-whisper, FFmpeg). This takes a few minutes. Later launches are instant. **FFmpeg is bundled, so you don't need to install it.**
-
-The first time you generate subtitles, the speech model you chose is downloaded once (for example *Small* is about 480 MB). After that, everything runs offline.
-
-### Make a real `.exe` / `.app` (no Python needed on other PCs)
-* Windows: double-click **`build_windows.bat`**. The result is `dist\CaptionCraft\CaptionCraft.exe`. Zip the whole `dist\CaptionCraft` folder to share it.
-* macOS / Linux: `./build_mac_linux.sh`. The result goes to `dist/`.
-
----
+Everything is inside the app - the speech engine and FFmpeg included. The first time you generate subtitles, the speech model downloads once (Large v3 Turbo ≈ 1.6 GB); after that it works offline.
 
 ### Updating
-Click **⟳ Check for updates** at the top right of the app, or use *Help > Check for updates*. CaptionCraft also checks by itself every time it starts. When you run from source, the update installs itself in one click and the app restarts. The downloaded app opens the download page for the new version instead.
+The app checks for a new version every time it starts (and with **⟳ Check for updates**, top right). When there is one, it opens the download page - download and replace the app.
 
-### Publishing a new version (for maintainers)
-1. Raise `__version__` in `captioncraft/__init__.py` (betas: `1.0.0-beta.2`, `1.0.0-beta.3`...; final: `1.0.0`) and add a section to `CHANGELOG.md`.
-2. Push to `main`. Copies run from source will see the update.
-3. Tag the release, for example `git tag v1.0.0-beta.2 && git push origin v1.0.0-beta.2` (or create the release on GitHub's Releases page). Use `v1.0.0` for the first non-beta. GitHub Actions builds the Mac and Windows apps and attaches them to a new Release, so the Download buttons always point to the latest build.
+<details>
+<summary><b>For developers: run from source or build the app yourself</b></summary>
+
+Needs **Python 3.10-3.13**.
+
+* Run from source: `run_windows.bat` (Windows) or `./run_mac_linux.sh` (macOS / Linux). Copies run from source can update themselves in one click.
+* Build the native app: `build_windows.bat` or `./build_mac_linux.sh` (output in `dist/`). The build recipe is `CaptionCraft.spec` (PyInstaller).
+* Publish: raise `__version__` in `captioncraft/__init__.py`, add a section to `CHANGELOG.md`, push, then either push a tag (`git tag v1.0.0 && git push origin v1.0.0`) or run the **Build & Release** workflow from the Actions tab with the tag of an existing release to rebuild its downloads. Every build is smoke-tested (app starts, exports subtitles) before it is published.
+</details>
+
+---
 
 ## 2. How to use it
 

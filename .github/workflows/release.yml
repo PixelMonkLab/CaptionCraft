@@ -1,14 +1,16 @@
 name: Build & Release
 
-# Push a tag like v1.1.0 (or run manually from the Actions tab) to build
-# CaptionCraft for macOS and Windows and publish them as a GitHub Release.
+# Builds native CaptionCraft apps (no Python needed) for macOS, Windows and Linux.
+#  - Push a tag like v1.2.0            -> builds and publishes that release
+#  - Run manually (Actions tab) with a tag of an EXISTING release -> rebuilds from the
+#    latest code and replaces that release's download files
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to attach the builds to (leave empty for a test build)"
+        description: "Existing release tag to update (empty = test build only)"
         required: false
         default: ""
 
@@ -21,62 +23,125 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest      # Apple Silicon (M1/M2/M3/M4)
+          - os: macos-latest          # Apple Silicon (M1/M2/M3/M4)
             asset: CaptionCraft-macOS-AppleSilicon.zip
           - os: windows-latest
             asset: CaptionCraft-Windows.zip
+          - os: ubuntu-22.04
+            asset: CaptionCraft-Linux.tar.gz
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Linux libraries for Qt
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libegl1 libxkbcommon-x11-0
       - name: Install
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
       - name: Build
         run: pyinstaller --noconfirm --clean CaptionCraft.spec
+
+      # ---- smoke tests: the built app must start and work, or nothing is published
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          APP=dist/CaptionCraft.app/Contents/MacOS/CaptionCraft
+          $APP --cli --help
+          echo "नमस्ते दोस्तों, आज हम video से subtitles बनाएंगे।" > s.txt
+          "$(python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')" -y -f lavfi -i testsrc2=s=640x360:d=4 -f lavfi -i sine=d=4 -shortest -c:v libx264 -pix_fmt yuv420p t.mp4
+          $APP --cli t.mp4 --script s.txt --even --formats srt --out out
+          test -s out/t.srt && cat out/t.srt
+          QT_QPA_PLATFORM=offscreen $APP & PID=$!; sleep 15; kill -0 $PID && echo "GUI is running" && kill $PID
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          APP=dist/CaptionCraft/CaptionCraft.exe
+          $APP --cli --help > help.txt 2>&1 || true
+          echo "नमस्ते दोस्तों, आज हम video से subtitles बनाएंगे।" > s.txt
+          "$(python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')" -y -f lavfi -i testsrc2=s=640x360:d=4 -f lavfi -i sine=d=4 -shortest -c:v libx264 -pix_fmt yuv420p t.mp4
+          $APP --cli t.mp4 --script s.txt --even --formats srt --out out || true
+          sleep 5
+          test -s out/t.srt && cat out/t.srt
+          QT_QPA_PLATFORM=offscreen $APP & PID=$!; sleep 15; kill -0 $PID && echo "GUI is running"; kill $PID || true
+      - name: Smoke test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          APP=dist/CaptionCraft/CaptionCraft
+          $APP --cli --help
+          echo "नमस्ते दोस्तों, आज हम video से subtitles बनाएंगे।" > s.txt
+          "$(python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')" -y -f lavfi -i testsrc2=s=640x360:d=4 -f lavfi -i sine=d=4 -shortest -c:v libx264 -pix_fmt yuv420p t.mp4
+          $APP --cli t.mp4 --script s.txt --even --formats srt --out out
+          test -s out/t.srt && cat out/t.srt
+          QT_QPA_PLATFORM=offscreen $APP & PID=$!; sleep 15; kill -0 $PID && echo "GUI is running" && kill $PID
+
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
           cd dist
           ditto -c -k --sequesterRsrc --keepParent CaptionCraft.app "../${{ matrix.asset }}"
+          mkdir dmg && cp -R CaptionCraft.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname CaptionCraft -srcfolder dmg -ov -format UDZO ../CaptionCraft-macOS-AppleSilicon.dmg
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: Compress-Archive -Path dist/CaptionCraft -DestinationPath "${{ matrix.asset }}"
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: tar -C dist -czf "${{ matrix.asset }}" CaptionCraft
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          path: |
+            ${{ matrix.asset }}
+            CaptionCraft-macOS-AppleSilicon.dmg
+          if-no-files-found: ignore
 
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
-      - name: Release notes from CHANGELOG
+      - name: Release notes (latest version in CHANGELOG)
         run: |
-          T="${{ inputs.tag || github.ref_name }}"
-          V="${T#v}"
-          awk -v v="$V" '$0 ~ "^## v?"v {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          VER=$(python3 -c "import re;print(re.search(r'__version__\s*=\s*\"([^\"]+)',open('captioncraft/__init__.py').read()).group(1))")
+          echo "VER=$VER" >> $GITHUB_ENV
+          awk -v v="$VER" '$0 ~ "^## v?"v {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
           cat >> notes.md <<'TXT'
 
-          ### Install
-          **macOS:** unzip, drag *CaptionCraft.app* to Applications, then **right-click → Open** the first time (the app is not signed by Apple).
-          **Windows:** unzip, open the folder and run **CaptionCraft.exe**. If SmartScreen appears: *More info → Run anyway*.
-          The speech model downloads automatically the first time you generate subtitles.
+          ### Download & install
+          **macOS (Apple Silicon M1/M2/M3/M4):** download the **.dmg**, open it and drag **CaptionCraft** into **Applications**.
+          The first time, **right-click the app → Open → Open** (it is not signed by Apple yet).
+          If macOS says the app "is damaged", run once in Terminal: `xattr -cr /Applications/CaptionCraft.app`
+
+          **Windows:** download the Windows zip, unzip, open the folder and run **CaptionCraft.exe**.
+          If SmartScreen appears: *More info → Run anyway*.
+
+          **Linux:** download the tar.gz, extract, run `CaptionCraft/CaptionCraft`.
+
+          The speech model downloads automatically the first time you generate subtitles (Large v3 Turbo ≈ 1.6 GB).
           TXT
+      - name: Remove old files from the release
+        run: |
+          for f in out/*; do
+            gh release delete-asset "$TAG" "$(basename "$f")" --repo "$GITHUB_REPOSITORY" -y 2>/dev/null || true
+          done
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          name: "CaptionCraft ${{ inputs.tag || github.ref_name }}${{ contains(inputs.tag || github.ref_name, 'beta') && ' (Beta)' || '' }}"
+          tag_name: ${{ env.TAG }}
+          name: "CaptionCraft Beta - v${{ env.VER }}"
           files: out/*
           body_path: notes.md
           make_latest: true

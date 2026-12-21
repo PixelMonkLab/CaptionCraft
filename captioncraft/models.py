@@ -172,7 +172,7 @@ class Project:
         return p
 
 
-_PUNCT_RE = re.compile(r"[.,!?;:।॥…\"“”‘’()\[\]]|(?<!\w)'|'(?!\w)")
+_PUNCT_RE = re.compile(r"[.,!?;:।॥…\"“”‘’()]|(?<!\w)'|'(?!\w)")   # [Speaker] labels keep their brackets
 
 
 def display_text(text: str, style: "SubtitleStyle") -> str:
