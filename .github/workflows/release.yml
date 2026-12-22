@@ -37,6 +37,8 @@ jobs:
               {"os": "macos-latest", "asset": "CaptionCraft-macOS-AppleSilicon.zip", "key": "mac"},
               {"os": "macos-15", "asset": "CaptionCraft-macOS-AppleSilicon.zip", "key": "mac15"},
               {"os": "macos-15-intel", "asset": "CaptionCraft-macOS-Intel.zip", "key": "macintel"},
+              {"os": "macos-26", "asset": "CaptionCraft-macOS-AppleSilicon.zip", "key": "mac26"},
+              {"os": "macos-14", "asset": "CaptionCraft-macOS-AppleSilicon.zip", "key": "mac14"},
               {"os": "windows-latest", "asset": "CaptionCraft-Windows.zip", "key": "windows"},
               {"os": "ubuntu-22.04", "asset": "CaptionCraft-Linux.tar.gz", "key": "linux"},
           ]
